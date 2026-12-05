@@ -12,10 +12,11 @@ PCMan.Linux/
 ├── App.axaml(.cs)                  # Application lifecycle & MainWindow/MainViewModel wiring
 ├── MainWindow.axaml(.cs)           # Cyan/Obsidian dashboard UI with compiled bindings
 ├── Models/LinuxModels.cs           # Immutable records (LinuxSnapshot, LinuxProcessItem, LinuxGameItem, LinuxDriveItem)
+├── Interfaces/ILinuxSystemService.cs # Service contract for decoupled ViewModel unit testing
 ├── Services/LinuxSystemService.cs  # /proc, /sys, hwmon, DRM/NVIDIA, powerprofilesctl, Steam, journalctl/dmesg
 ├── Helpers/LinuxTelemetryHelper.cs # Pure parsers, health score, thermal status, formatting & log sanitization
 ├── ViewModels/MainViewModel.cs     # Observable telemetry state & RelayCommands (2s DispatcherTimer)
-└── PCMan.Linux.Tests/              # xUnit test suite (net8.0) running on Linux and Windows CI
+└── PCMan.Linux.Tests/              # xUnit test suite (net8.0) covering helpers & MainViewModel on Linux/Windows CI
 ```
 
 ---
@@ -52,5 +53,5 @@ On Windows (`PCMan` `v1.25.0`), telemetry instead uses `LibreHardwareMonitorLib`
 - **Power Mode Fallback Chain**: `ApplyPowerModeAsync` tries `powerprofilesctl` first, falls back to `tuned-adm`, and finally writes `/sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference` via `pkexec`.
 - **Least-Privilege Elevation (`pkexec`)**: The app runs as a standard unprivileged user (`app.manifest` has no Windows UAC requirement) and invokes `pkexec` (or `/bin/sh` if already root) only for privileged sysfs writes or `/proc/sys/vm/drop_caches`.
 - **CPU Frequency Cap Clamping**: `ClampCpuCapPercent` bounds `scaling_max_freq` scaling to `50%–100%`.
-- **Protected PID Guard (`IsProtectedPid`)**: Excludes kernel/init PIDs (`pid <= 2`) and the `PCMan` process itself (`Environment.ProcessId`) from process listing/termination.
-- **Log Sanitization (`SanitizeLinuxLogs`)**: Caps `journalctl` / `dmesg` error output to the latest 25 lines and redacts `/home/<USER>`, `--api-key` flags, `Bearer` tokens, key-value secrets, and non-loopback IPv4 addresses (`[REDACTED-IP]`) before displaying or sharing with an AI assistant.
+- **Protected PID Guard (`IsProtectedPid`)**: Enforced in both `GetTopProcessesAsync` and `KillProcess`, refusing termination of kernel/init PIDs (`pid <= 2`) and the `PCMan` process itself (`Environment.ProcessId`).
+- **Log Sanitization (`SanitizeLinuxLogs`)**: Caps `journalctl` / `dmesg` error output to the latest 25 lines and redacts `/home/<USER>`, URL userinfo (`scheme://[REDACTED]@`), `--api-key` flags, `Bearer` tokens, key-value secrets, and non-loopback IPv4 addresses (`[REDACTED-IP]`, preserving version-prefixed quadruples like `Kernel 6.8.0.45`) before displaying or sharing with an AI assistant.

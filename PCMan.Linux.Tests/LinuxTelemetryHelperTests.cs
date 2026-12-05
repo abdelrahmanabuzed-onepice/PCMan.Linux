@@ -153,8 +153,8 @@ public sealed class LinuxTelemetryHelperTests
         string raw = string.Join('\n', new[]
         {
             "line 1 old",
-            "line 2 user=/home/nuns/.config/secret.json",
-            "line 3 Authorization: Bearer abcdef123456 --api-key mykey99 password=pass! 198.51.100.77 127.0.0.1"
+            "line 2 user=/home/nuns/.config/secret.json https://admin:Secret99@198.51.100.77/hook",
+            "line 3 Kernel 6.8.0.45 Authorization: Bearer abcdef123456 --api-key mykey99 password=pass! 198.51.100.77 127.0.0.1"
         });
 
         string sanitized = LinuxTelemetryHelper.SanitizeLinuxLogs(raw, maxLines: 2);
@@ -162,12 +162,34 @@ public sealed class LinuxTelemetryHelperTests
         Assert.DoesNotContain("line 1 old", sanitized);
         Assert.Contains("/home/<USER>/.config/secret.json", sanitized);
         Assert.DoesNotContain("nuns", sanitized);
+        Assert.DoesNotContain("admin:Secret99", sanitized);
+        Assert.Contains("https://[REDACTED]@[REDACTED-IP]/hook", sanitized);
+        Assert.Contains("Kernel 6.8.0.45", sanitized);
         Assert.Contains("Bearer [REDACTED]", sanitized);
         Assert.Contains("--api-key [REDACTED]", sanitized);
         Assert.Contains("password=[REDACTED]", sanitized);
         Assert.Contains("[REDACTED-IP]", sanitized);
         Assert.DoesNotContain("198.51.100.77", sanitized);
         Assert.Contains("127.0.0.1", sanitized);
+    }
+
+    [Fact]
+    public void ParseProcCpuInfoAverageClockMhz_And_ParseHwmonMillidegrees_HandleMalformedInput()
+    {
+        string[] cpuInfo =
+        [
+            "processor\t: 0",
+            "cpu MHz\t\t: 3200.000",
+            "cpu MHz malformed without colon",
+            "cpu MHz\t\t: 3600.000"
+        ];
+        Assert.Equal(3400, LinuxTelemetryHelper.ParseProcCpuInfoAverageClockMhz(cpuInfo));
+        Assert.Equal(0, LinuxTelemetryHelper.ParseProcCpuInfoAverageClockMhz(null));
+
+        Assert.Equal(54.32, LinuxTelemetryHelper.ParseHwmonMillidegreesCelsius("54320\n"));
+        Assert.Null(LinuxTelemetryHelper.ParseHwmonMillidegreesCelsius("5000"));
+        Assert.Null(LinuxTelemetryHelper.ParseHwmonMillidegreesCelsius("150000"));
+        Assert.Null(LinuxTelemetryHelper.ParseHwmonMillidegreesCelsius("not-a-number"));
     }
 
     [Theory]

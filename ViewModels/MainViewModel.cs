@@ -3,6 +3,7 @@ using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using PCMan.Linux.Helpers;
+using PCMan.Linux.Interfaces;
 using PCMan.Linux.Models;
 using PCMan.Linux.Services;
 
@@ -10,8 +11,8 @@ namespace PCMan.Linux.ViewModels;
 
 public partial class MainViewModel : ObservableObject
 {
-    private readonly LinuxSystemService _service = new();
-    private readonly DispatcherTimer _timer;
+    private readonly ILinuxSystemService _service;
+    private readonly DispatcherTimer? _timer;
 
     [ObservableProperty] private string _distroBanner = "Detecting Linux distribution...";
     [ObservableProperty] private int _healthScore = 100;
@@ -39,12 +40,20 @@ public partial class MainViewModel : ObservableObject
     public ObservableCollection<LinuxGameItem> Games { get; } = new();
     public ObservableCollection<LinuxDriveItem> Drives { get; } = new();
 
-    public MainViewModel()
+    public MainViewModel() : this(new LinuxSystemService(), startTimer: true)
     {
-        _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
-        _timer.Tick += async (_, _) => await RefreshTelemetryAsync();
-        _timer.Start();
-        _ = RefreshAllAsync();
+    }
+
+    public MainViewModel(ILinuxSystemService service, bool startTimer = true)
+    {
+        _service = service;
+        if (startTimer)
+        {
+            _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+            _timer.Tick += async (_, _) => await RefreshTelemetryAsync();
+            _timer.Start();
+            _ = RefreshAllAsync();
+        }
     }
 
     [RelayCommand]

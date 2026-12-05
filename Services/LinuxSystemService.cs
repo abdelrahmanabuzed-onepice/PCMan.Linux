@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Net.NetworkInformation;
 using PCMan.Linux.Helpers;
+using PCMan.Linux.Interfaces;
 using PCMan.Linux.Models;
 
 namespace PCMan.Linux.Services;
@@ -10,7 +11,7 @@ namespace PCMan.Linux.Services;
 /// Cross-distro Linux hardware, thermal, power, game, and log intelligence service.
 /// Supports Ubuntu, Debian, Fedora, Arch, Pop!_OS, openSUSE, and SteamOS with graceful fallbacks.
 /// </summary>
-public sealed class LinuxSystemService
+public sealed class LinuxSystemService : ILinuxSystemService
 {
     private long _prevIdle;
     private long _prevTotal;
@@ -132,6 +133,11 @@ public sealed class LinuxSystemService
 
     public string KillProcess(int pid)
     {
+        if (LinuxTelemetryHelper.IsProtectedPid(pid, Environment.ProcessId))
+        {
+            return $"Refused: PID {pid} is protected (kernel/init or PCMan self-PID).";
+        }
+
         try
         {
             using Process p = Process.GetProcessById(pid);
@@ -278,12 +284,7 @@ public sealed class LinuxSystemService
 
             if (File.Exists("/proc/cpuinfo"))
             {
-                var clocks = File.ReadAllLines("/proc/cpuinfo")
-                    .Where(l => l.StartsWith("cpu MHz", StringComparison.OrdinalIgnoreCase))
-                    .Select(l => double.TryParse(l.Split(':', 2)[1].Trim(), NumberStyles.Any, CultureInfo.InvariantCulture, out double v) ? v : 0)
-                    .Where(v => v > 0)
-                    .ToList();
-                if (clocks.Count > 0) return Math.Round(clocks.Average(), 0);
+                return LinuxTelemetryHelper.ParseProcCpuInfoAverageClockMhz(File.ReadLines("/proc/cpuinfo"));
             }
         }
         catch { }
@@ -306,9 +307,8 @@ public sealed class LinuxSystemService
 
                     foreach (string f in Directory.EnumerateFiles(hwmon, "temp*_input"))
                     {
-                        if (double.TryParse(File.ReadAllText(f).Trim(), out double milli) && milli > 10000 && milli < 120000)
+                        if (LinuxTelemetryHelper.ParseHwmonMillidegreesCelsius(File.ReadAllText(f)) is double c)
                         {
-                            double c = milli / 1000.0;
                             if (driver.Contains("k10temp", StringComparison.OrdinalIgnoreCase) ||
                                 driver.Contains("coretemp", StringComparison.OrdinalIgnoreCase) ||
                                 driver.Contains("zenpower", StringComparison.OrdinalIgnoreCase))
@@ -335,8 +335,8 @@ public sealed class LinuxSystemService
                 foreach (string tz in Directory.EnumerateDirectories("/sys/class/thermal", "thermal_zone*"))
                 {
                     string tf = Path.Combine(tz, "temp");
-                    if (File.Exists(tf) && double.TryParse(File.ReadAllText(tf).Trim(), out double milli) && milli > 10000 && milli < 120000)
-                        tempC = Math.Max(tempC, milli / 1000.0);
+                    if (File.Exists(tf) && LinuxTelemetryHelper.ParseHwmonMillidegreesCelsius(File.ReadAllText(tf)) is double c)
+                        tempC = Math.Max(tempC, c);
                 }
             }
         }
@@ -368,8 +368,8 @@ public sealed class LinuxSystemService
                     double.TryParse(File.ReadAllText(busyFile).Trim(), out double busy);
                     string vUsedFile = Path.Combine(dev, "mem_info_vram_used");
                     string vTotFile = Path.Combine(dev, "mem_info_vram_total");
-                    double vUsed = File.Exists(vUsedFile) && double.TryParse(File.ReadAllText(vUsedFile).Trim(), out double vu) ? Math.Round(vu / (1024 * 1024), 0) : 0;
-                    double vTot = File.Exists(vTotFile) && double.TryParse(File.ReadAllText(vTotFile).Trim(), out double vt) ? Math.Round(vt / (1024 * 1024), 0) : 0;
+                    double vUsed = File.Exists(vUsedFile) && double.TryParse(File.ReadAllText(vUsedFile).Trim(), NumberStyles.Any, CultureInfo.InvariantCulture, out double vu) ? Math.Round(vu / (1024.0 * 1024.0), 0) : 0;
+                    double vTot = File.Exists(vTotFile) && double.TryParse(File.ReadAllText(vTotFile).Trim(), NumberStyles.Any, CultureInfo.InvariantCulture, out double vt) ? Math.Round(vt / (1024.0 * 1024.0), 0) : 0;
                     return ("AMD Radeon (amdgpu)", busy, 0, vUsed, vTot);
                 }
             }
@@ -435,8 +435,9 @@ public sealed class LinuxSystemService
     private static async Task<bool> RunPrivilegedShellAsync(string shellScript)
     {
         string escaped = shellScript.Replace("\"", "\\\"");
-        string exe = CheckIsRoot() ? "/bin/sh" : "pkexec";
-        string args = CheckIsRoot() ? $"-c \"{escaped}\"" : $"/bin/sh -c \"{escaped}\"";
+        bool isRoot = CheckIsRoot();
+        string exe = isRoot ? "/bin/sh" : "pkexec";
+        string args = isRoot ? $"-c \"{escaped}\"" : $"/bin/sh -c \"{escaped}\"";
 
         try
         {

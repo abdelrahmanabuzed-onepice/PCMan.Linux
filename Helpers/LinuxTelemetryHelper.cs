@@ -32,8 +32,14 @@ public static partial class LinuxTelemetryHelper
     [GeneratedRegex(@"((?:api[_-]?key|password|passwd|pwd|secret|token)\s*[:=]\s*)([^\s,;""']+)", RegexOptions.IgnoreCase)]
     private static partial Regex KeyValueSecretRegex();
 
-    [GeneratedRegex(@"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b")]
+    [GeneratedRegex(@"([A-Za-z0-9+.-]+://)([^:\s/@]+):([^@\s/]+)@")]
+    private static partial Regex UrlUserInfoRegex();
+
+    [GeneratedRegex(@"(?<![A-Za-z0-9._-])\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b(?![A-Za-z0-9._-])")]
     private static partial Regex Ipv4Regex();
+
+    [GeneratedRegex(@"(?:^|[\s(\[,;])(?:v|ver|version|build|kernel|bios|driver|release)\s*[:=#-]?\s*$", RegexOptions.IgnoreCase)]
+    private static partial Regex VersionPrefixRegex();
 
     [GeneratedRegex(@"[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]")]
     private static partial Regex ControlCharRegex();
@@ -276,6 +282,52 @@ public static partial class LinuxTelemetryHelper
         return new LinuxGameItem(name, "Steam", Path.Combine(steamAppsDir, "common", install), $"steam://rungameid/{appId}");
     }
 
+    public static double ParseProcCpuInfoAverageClockMhz(IEnumerable<string>? lines)
+    {
+        if (lines is null)
+        {
+            return 0;
+        }
+
+        var clocks = new List<double>();
+        foreach (string line in lines)
+        {
+            if (!line.StartsWith("cpu MHz", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            string[] parts = line.Split(':', 2);
+            if (parts.Length == 2 &&
+                double.TryParse(parts[1].Trim(), NumberStyles.Any, CultureInfo.InvariantCulture, out double mhz) &&
+                double.IsFinite(mhz) &&
+                mhz > 0)
+            {
+                clocks.Add(mhz);
+            }
+        }
+
+        return clocks.Count > 0 ? Math.Round(clocks.Average(), 0) : 0;
+    }
+
+    public static double? ParseHwmonMillidegreesCelsius(string? rawMillidegrees)
+    {
+        if (string.IsNullOrWhiteSpace(rawMillidegrees))
+        {
+            return null;
+        }
+
+        if (double.TryParse(rawMillidegrees.Trim(), NumberStyles.Any, CultureInfo.InvariantCulture, out double milli) &&
+            double.IsFinite(milli) &&
+            milli > 10000 &&
+            milli < 120000)
+        {
+            return milli / 1000.0;
+        }
+
+        return null;
+    }
+
     public static string SanitizeLinuxLogs(string? rawLogs, int maxLines = 25)
     {
         if (string.IsNullOrWhiteSpace(rawLogs))
@@ -295,10 +347,25 @@ public static partial class LinuxTelemetryHelper
         string joined = string.Join('\n', selected);
         joined = ControlCharRegex().Replace(joined, string.Empty);
         joined = LinuxHomePathRegex().Replace(joined, "$1<USER>");
+        joined = UrlUserInfoRegex().Replace(joined, "$1[REDACTED]@");
         joined = ApiKeyFlagRegex().Replace(joined, "--api-key [REDACTED]");
         joined = BearerTokenRegex().Replace(joined, "$1[REDACTED]");
         joined = KeyValueSecretRegex().Replace(joined, "$1[REDACTED]");
-        joined = Ipv4Regex().Replace(joined, m => m.Value is "127.0.0.1" or "0.0.0.0" ? m.Value : "[REDACTED-IP]");
+        joined = Ipv4Regex().Replace(joined, m =>
+        {
+            if (m.Value is "127.0.0.1" or "0.0.0.0")
+            {
+                return m.Value;
+            }
+
+            string prefix = joined[..m.Index];
+            if (VersionPrefixRegex().IsMatch(prefix))
+            {
+                return m.Value;
+            }
+
+            return "[REDACTED-IP]";
+        });
         return joined.Trim();
     }
 }
