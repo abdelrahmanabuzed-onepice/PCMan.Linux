@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using PCMan.Linux.Helpers;
 using PCMan.Linux.Models;
 using PCMan.Linux.Services;
 
@@ -71,16 +72,16 @@ public partial class MainViewModel : ObservableObject
 
         CpuName = s.CpuName;
         CpuLoad = s.CpuLoadPercent;
-        CpuTemp = s.CpuTempCelsius > 0 ? $"{s.CpuTempCelsius:0.0} °C" : "N/A";
-        CpuClock = s.CpuClockMhz > 0 ? $"{s.CpuClockMhz:0} MHz" : "N/A";
-        CpuFan = s.CpuFanRpm > 0 ? $"{s.CpuFanRpm:0} RPM" : "Auto (EC)";
+        CpuTemp = LinuxTelemetryHelper.FormatTemperature(s.CpuTempCelsius);
+        CpuClock = LinuxTelemetryHelper.FormatClockMhz(s.CpuClockMhz);
+        CpuFan = LinuxTelemetryHelper.FormatFanRpm(s.CpuFanRpm);
 
         GpuName = s.GpuName;
         GpuLoad = s.GpuLoadPercent;
-        GpuVram = s.GpuVramTotalMb > 0 ? $"{s.GpuVramUsedMb:0} / {s.GpuVramTotalMb:0} MB" : "Shared";
+        GpuVram = LinuxTelemetryHelper.FormatVram(s.GpuVramUsedMb, s.GpuVramTotalMb);
 
         RamLoad = s.RamLoadPercent;
-        RamUsage = $"{s.RamUsedGb:0.0} / {s.RamTotalGb:0.0} GB";
+        RamUsage = LinuxTelemetryHelper.FormatRamUsage(s.RamUsedGb, s.RamTotalGb);
         BatterySummary = s.BatterySummary;
     }
 

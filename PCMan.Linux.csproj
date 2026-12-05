@@ -11,6 +11,7 @@
     <RootNamespace>PCMan.Linux</RootNamespace>
     <AssemblyName>PCMan</AssemblyName>
     <Version>1.24.2</Version>
+    <DefaultItemExcludes>$(DefaultItemExcludes);PCMan.Linux.Tests\**;TestResults\**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>

@@ -1,8 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Net.NetworkInformation;
-using System.Text;
-using System.Text.RegularExpressions;
+using PCMan.Linux.Helpers;
 using PCMan.Linux.Models;
 
 namespace PCMan.Linux.Services;
@@ -11,19 +10,10 @@ namespace PCMan.Linux.Services;
 /// Cross-distro Linux hardware, thermal, power, game, and log intelligence service.
 /// Supports Ubuntu, Debian, Fedora, Arch, Pop!_OS, openSUSE, and SteamOS with graceful fallbacks.
 /// </summary>
-public sealed partial class LinuxSystemService
+public sealed class LinuxSystemService
 {
     private long _prevIdle;
     private long _prevTotal;
-
-    [GeneratedRegex("\"appid\"\\s+\"(\\d+)\"", RegexOptions.IgnoreCase)]
-    private static partial Regex SteamAppIdRegex();
-
-    [GeneratedRegex("\"name\"\\s+\"([^\"]+)\"", RegexOptions.IgnoreCase)]
-    private static partial Regex SteamNameRegex();
-
-    [GeneratedRegex("\"installdir\"\\s+\"([^\"]+)\"", RegexOptions.IgnoreCase)]
-    private static partial Regex SteamInstallDirRegex();
 
     public async Task<LinuxSnapshot> GetSnapshotAsync()
     {
@@ -41,9 +31,7 @@ public sealed partial class LinuxSystemService
             (double ramUsed, double ramTotal, double ramPct) = ReadMemoryInfo();
             string battery = ReadBatterySummary();
 
-            int tempPenalty = cpuTemp > 75 ? (int)Math.Min(35, (cpuTemp - 75) * 1.5) : 0;
-            int ramPenalty = ramPct > 85 ? (int)Math.Min(30, (ramPct - 85) * 2.0) : 0;
-            int score = Math.Clamp(100 - tempPenalty - ramPenalty, 25, 100);
+            int score = LinuxTelemetryHelper.ComputeHealthScore(cpuTemp, ramPct);
 
             return new LinuxSnapshot(
                 distro, kernel, isRoot,
@@ -61,23 +49,13 @@ public sealed partial class LinuxSystemService
             return $"Applied powerprofilesctl '{mode}'.";
         }
 
-        string tunedProfile = mode switch
-        {
-            "power-saver" => "powersave",
-            "performance" => "throughput-performance",
-            _ => "balanced"
-        };
+        string tunedProfile = LinuxTelemetryHelper.MapPowerModeToTunedProfile(mode);
         if (TryRunCommand("tuned-adm", $"profile {tunedProfile}", out _))
         {
             return $"Applied tuned-adm '{tunedProfile}'.";
         }
 
-        string epp = mode switch
-        {
-            "power-saver" => "power",
-            "performance" => "performance",
-            _ => "balance_performance"
-        };
+        string epp = LinuxTelemetryHelper.MapPowerModeToEpp(mode);
         string cmd = $"for f in /sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference; do [ -f \"$f\" ] && echo {epp} > \"$f\"; done";
         if (await RunPrivilegedShellAsync(cmd))
         {
@@ -89,7 +67,7 @@ public sealed partial class LinuxSystemService
 
     public async Task<string> SetCpuFrequencyCapPercentAsync(int percent)
     {
-        int clamped = Math.Clamp(percent, 50, 100);
+        int clamped = LinuxTelemetryHelper.ClampCpuCapPercent(percent);
         string script =
             $"for c in /sys/devices/system/cpu/cpu*/cpufreq; do " +
             $"[ -f \"$c/cpuinfo_max_freq\" ] && max=$(cat \"$c/cpuinfo_max_freq\") && " +
@@ -140,7 +118,7 @@ public sealed partial class LinuxSystemService
             {
                 try
                 {
-                    if (p.Id <= 2 || p.Id == Environment.ProcessId) continue;
+                    if (LinuxTelemetryHelper.IsProtectedPid(p.Id, Environment.ProcessId)) continue;
                     double mb = Math.Round(p.WorkingSet64 / (1024.0 * 1024.0), 1);
                     list.Add(new LinuxProcessItem(p.Id, p.ProcessName, mb));
                 }
@@ -185,12 +163,10 @@ public sealed partial class LinuxSystemService
                 try
                 {
                     string txt = File.ReadAllText(acf);
-                    string appId = SteamAppIdRegex().Match(txt).Groups[1].Value;
-                    string name = SteamNameRegex().Match(txt).Groups[1].Value;
-                    string install = SteamInstallDirRegex().Match(txt).Groups[1].Value;
-                    if (!string.IsNullOrWhiteSpace(name) && !name.Contains("Proton", StringComparison.OrdinalIgnoreCase))
+                    LinuxGameItem? item = LinuxTelemetryHelper.ParseSteamAppManifest(txt, dir);
+                    if (item is not null)
                     {
-                        games.Add(new LinuxGameItem(name, "Steam", Path.Combine(dir, "common", install), $"steam://rungameid/{appId}"));
+                        games.Add(item);
                     }
                 }
                 catch { }
@@ -214,13 +190,9 @@ public sealed partial class LinuxSystemService
         var list = new List<LinuxDriveItem>();
         foreach (DriveInfo d in DriveInfo.GetDrives().Where(d => d.IsReady && d.DriveType == DriveType.Fixed))
         {
-            if (d.Name.StartsWith("/snap", StringComparison.Ordinal) || d.Name.StartsWith("/boot", StringComparison.Ordinal))
+            if (LinuxTelemetryHelper.ShouldSkipMountPoint(d.Name))
                 continue;
-            double total = Math.Round(d.TotalSize / (1024.0 * 1024.0 * 1024.0), 1);
-            double free = Math.Round(d.AvailableFreeSpace / (1024.0 * 1024.0 * 1024.0), 1);
-            double used = Math.Round(total - free, 1);
-            double pct = total > 0 ? Math.Round((used / total) * 100.0, 1) : 0;
-            list.Add(new LinuxDriveItem(d.Name, used, total, pct));
+            list.Add(LinuxTelemetryHelper.ComputeDriveItem(d.Name, d.TotalSize, d.AvailableFreeSpace));
         }
         return list;
     }
@@ -243,12 +215,12 @@ public sealed partial class LinuxSystemService
     {
         if (TryRunCommand("journalctl", "-p err -n 25 --no-pager", out string journal) && !string.IsNullOrWhiteSpace(journal))
         {
-            return journal;
+            return LinuxTelemetryHelper.SanitizeLinuxLogs(journal);
         }
 
-        if (TryRunCommand("dmesg", "-l err -T | tail -n 25", out string dmesg) && !string.IsNullOrWhiteSpace(dmesg))
+        if (TryRunCommand("dmesg", "-l err -T", out string dmesg) && !string.IsNullOrWhiteSpace(dmesg))
         {
-            return dmesg;
+            return LinuxTelemetryHelper.SanitizeLinuxLogs(dmesg, maxLines: 25);
         }
 
         return "No error logs accessible (try running with sudo/pkexec for full journalctl access).";
@@ -260,11 +232,7 @@ public sealed partial class LinuxSystemService
         {
             if (File.Exists("/etc/os-release"))
             {
-                foreach (string line in File.ReadAllLines("/etc/os-release"))
-                {
-                    if (line.StartsWith("PRETTY_NAME=", StringComparison.Ordinal))
-                        return line["PRETTY_NAME=".Length..].Trim('"');
-                }
+                return LinuxTelemetryHelper.ParseOsReleasePrettyName(File.ReadLines("/etc/os-release"));
             }
         }
         catch { }
@@ -282,11 +250,7 @@ public sealed partial class LinuxSystemService
         {
             if (File.Exists("/proc/cpuinfo"))
             {
-                foreach (string line in File.ReadAllLines("/proc/cpuinfo"))
-                {
-                    if (line.StartsWith("model name", StringComparison.OrdinalIgnoreCase))
-                        return line.Split(':', 2)[1].Trim();
-                }
+                return LinuxTelemetryHelper.ParseCpuModelName(File.ReadLines("/proc/cpuinfo"));
             }
         }
         catch { }
@@ -299,23 +263,7 @@ public sealed partial class LinuxSystemService
         {
             if (!File.Exists("/proc/stat")) return 0;
             string first = File.ReadLines("/proc/stat").FirstOrDefault() ?? string.Empty;
-            var parts = first.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length < 5) return 0;
-
-            long user = long.Parse(parts[1], CultureInfo.InvariantCulture);
-            long nice = long.Parse(parts[2], CultureInfo.InvariantCulture);
-            long sys = long.Parse(parts[3], CultureInfo.InvariantCulture);
-            long idle = long.Parse(parts[4], CultureInfo.InvariantCulture);
-            long iowait = parts.Length > 5 ? long.Parse(parts[5], CultureInfo.InvariantCulture) : 0;
-
-            long total = user + nice + sys + idle + iowait;
-            long diffTotal = total - _prevTotal;
-            long diffIdle = idle - _prevIdle;
-            _prevTotal = total;
-            _prevIdle = idle;
-
-            if (diffTotal <= 0) return 0;
-            return Math.Round((1.0 - ((double)diffIdle / diffTotal)) * 100.0, 1);
+            return LinuxTelemetryHelper.ParseProcStatCpuLoad(first, ref _prevIdle, ref _prevTotal);
         }
         catch { return 0; }
     }
@@ -401,17 +349,9 @@ public sealed partial class LinuxSystemService
     {
         // 1. NVIDIA nvidia-smi
         if (TryRunCommand("nvidia-smi", "--query-gpu=name,utilization.gpu,temperature.gpu,memory.used,memory.total --format=csv,noheader,nounits", out string nv) &&
-            !string.IsNullOrWhiteSpace(nv))
+            LinuxTelemetryHelper.ParseNvidiaSmiCsv(nv) is var parsed && parsed.HasValue)
         {
-            var cols = nv.Split('\n')[0].Split(',');
-            if (cols.Length >= 5)
-            {
-                double.TryParse(cols[1].Trim(), NumberStyles.Any, CultureInfo.InvariantCulture, out double load);
-                double.TryParse(cols[2].Trim(), NumberStyles.Any, CultureInfo.InvariantCulture, out double temp);
-                double.TryParse(cols[3].Trim(), NumberStyles.Any, CultureInfo.InvariantCulture, out double vUsed);
-                double.TryParse(cols[4].Trim(), NumberStyles.Any, CultureInfo.InvariantCulture, out double vTotal);
-                return (cols[0].Trim(), load, temp, vUsed, vTotal);
-            }
+            return parsed.Value;
         }
 
         // 2. AMD sysfs (amdgpu)
@@ -444,20 +384,7 @@ public sealed partial class LinuxSystemService
         try
         {
             if (!File.Exists("/proc/meminfo")) return (0, 0, 0);
-            double totalKb = 0, availKb = 0;
-            foreach (string line in File.ReadAllLines("/proc/meminfo"))
-            {
-                if (line.StartsWith("MemTotal:", StringComparison.Ordinal))
-                    double.TryParse(line.Split(':', StringSplitOptions.RemoveEmptyEntries)[1].Replace("kB", "").Trim(), out totalKb);
-                else if (line.StartsWith("MemAvailable:", StringComparison.Ordinal))
-                    double.TryParse(line.Split(':', StringSplitOptions.RemoveEmptyEntries)[1].Replace("kB", "").Trim(), out availKb);
-            }
-
-            if (totalKb <= 0) return (0, 0, 0);
-            double totalGb = Math.Round(totalKb / (1024.0 * 1024.0), 1);
-            double usedGb = Math.Round((totalKb - availKb) / (1024.0 * 1024.0), 1);
-            double pct = Math.Round((usedGb / totalGb) * 100.0, 1);
-            return (usedGb, totalGb, pct);
+            return LinuxTelemetryHelper.ParseProcMemInfo(File.ReadLines("/proc/meminfo"));
         }
         catch { return (0, 0, 0); }
     }

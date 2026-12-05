@@ -1,4 +1,4 @@
-name: Build PCMan.Linux
+name: Build and Test PCMan.Linux
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
     branches: [ main ]
 
 jobs:
-  build:
+  build-and-test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -16,6 +16,8 @@ jobs:
         with:
           dotnet-version: '8.0.x'
       - name: Restore dependencies
-        run: dotnet restore PCMan.Linux.csproj
+        run: dotnet restore PCMan.Linux.sln
       - name: Build Release
-        run: dotnet build PCMan.Linux.csproj --no-restore -c Release
+        run: dotnet build PCMan.Linux.sln --no-restore -c Release
+      - name: Run Unit Tests
+        run: dotnet test PCMan.Linux.sln --no-build -c Release --verbosity normal
