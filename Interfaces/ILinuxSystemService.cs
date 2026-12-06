@@ -15,4 +15,9 @@ public interface ILinuxSystemService
     IReadOnlyList<LinuxDriveItem> GetDrives();
     Task<string> PingHostAsync(string host);
     string ScanLinuxErrorLogs();
+    Task<IReadOnlyList<LinuxDnsBenchmarkItem>> RunDnsBenchmarkAsync() => Task.FromResult<IReadOnlyList<LinuxDnsBenchmarkItem>>(Array.Empty<LinuxDnsBenchmarkItem>());
+    IReadOnlyList<LinuxSecurityCheckItem> RunLinuxSecurityAudit() => Array.Empty<LinuxSecurityCheckItem>();
+    Task<string> ExportLinuxMarkdownAuditAsync(LinuxSnapshot snap) => Task.FromResult(string.Empty);
+    LinuxSettings LoadSettings() => new();
+    void SaveSettings(LinuxSettings settings) { }
 }

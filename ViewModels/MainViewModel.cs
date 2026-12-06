@@ -33,12 +33,17 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private string _batterySummary = "--";
 
     [ObservableProperty] private int _cpuCapPercent = 85;
+    [ObservableProperty] private string _accentHex = "#00E5FF";
+    [ObservableProperty] private string _dnsSummary = "Click DNS Benchmark";
+    [ObservableProperty] private string _securitySummary = "Click Security Audit";
     [ObservableProperty] private string _pingResult = "Click Ping Test";
     [ObservableProperty] private string _scannedLogs = "Click Scan Logs to read journalctl / dmesg errors for any AI.";
 
     public ObservableCollection<LinuxProcessItem> TopProcesses { get; } = new();
     public ObservableCollection<LinuxGameItem> Games { get; } = new();
     public ObservableCollection<LinuxDriveItem> Drives { get; } = new();
+    public ObservableCollection<LinuxDnsBenchmarkItem> DnsBenchmarks { get; } = new();
+    public ObservableCollection<LinuxSecurityCheckItem> SecurityChecks { get; } = new();
 
     public MainViewModel() : this(new LinuxSystemService(), startTimer: true)
     {
@@ -153,5 +158,45 @@ public partial class MainViewModel : ObservableObject
     {
         ScannedLogs = _service.ScanLinuxErrorLogs();
         StatusMessage = "Scanned Linux journalctl / dmesg error logs.";
+    }
+
+    [RelayCommand]
+    private async Task RunDnsBenchmarkAsync()
+    {
+        var list = await _service.RunDnsBenchmarkAsync();
+        DnsBenchmarks.Clear();
+        foreach (var item in list) DnsBenchmarks.Add(item);
+        var best = list.FirstOrDefault(x => x.Reachable);
+        DnsSummary = best is not null ? $"Fastest: {best.Provider} ({best.Ip}) {best.AvgMs} ms" : "DNS benchmark unavailable";
+        StatusMessage = DnsSummary;
+    }
+
+    [RelayCommand]
+    private void RunSecurityAudit()
+    {
+        var checks = _service.RunLinuxSecurityAudit();
+        SecurityChecks.Clear();
+        foreach (var c in checks) SecurityChecks.Add(c);
+        int ok = checks.Count(c => c.IsHealthy);
+        SecuritySummary = $"Linux Security: {ok}/{checks.Count} healthy";
+        StatusMessage = SecuritySummary;
+    }
+
+    [RelayCommand]
+    private async Task ExportAuditMarkdownAsync()
+    {
+        LinuxSnapshot snap = await _service.GetSnapshotAsync();
+        string path = await _service.ExportLinuxMarkdownAuditAsync(snap);
+        StatusMessage = string.IsNullOrWhiteSpace(path) ? "Export unavailable." : $"Exported Linux Audit: {path}";
+    }
+
+    [RelayCommand]
+    private void SwitchAccent(string? hex)
+    {
+        if (string.IsNullOrWhiteSpace(hex)) return;
+        AccentHex = hex;
+        var current = _service.LoadSettings();
+        _service.SaveSettings(current with { CpuCapPercent = CpuCapPercent, ThemeAccentHex = hex });
+        StatusMessage = $"Accent switched to {hex} and saved.";
     }
 }

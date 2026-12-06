@@ -28,7 +28,7 @@
                     </StackPanel>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                         <Border Background="#1A00E5FF" BorderBrush="#00E5FF" BorderThickness="1" CornerRadius="8" Padding="10,5">
-                            <TextBlock Text="{Binding HealthScore, StringFormat=HEALTH {0}/100}" FontWeight="Bold" Foreground="#00E5FF" />
+                            <TextBlock Text="{Binding HealthScore, StringFormat=HEALTH {0}/100}" FontWeight="Bold" FontFeatures="tnum" Foreground="#00E5FF" />
                         </Border>
                         <Button Content="Refresh" Command="{Binding RefreshAllCommand}" />
                     </StackPanel>
@@ -43,10 +43,15 @@
                             <Button Content="Gaming Mode (100%)" Command="{Binding GamingModeCommand}" Margin="0,0,8,6" />
                             <Button Content="Clean RAM &amp; Cache" Command="{Binding CleanCacheCommand}" Margin="0,0,8,6" />
                             <Button Content="Ping Test" Command="{Binding PingTestCommand}" Margin="0,0,8,6" />
+                            <Button Content="DNS Benchmark" Command="{Binding RunDnsBenchmarkCommand}" Margin="0,0,8,6" />
+                            <Button Content="Security Audit" Command="{Binding RunSecurityAuditCommand}" Margin="0,0,8,6" />
+                            <Button Content="Export .MD Audit" Command="{Binding ExportAuditMarkdownCommand}" Margin="0,0,8,6" />
                             <Button Content="Scan Linux Logs (AI)" Command="{Binding ScanLogsCommand}" Margin="0,0,8,6" />
                         </WrapPanel>
+                        <TextBlock Text="{Binding DnsSummary}" FontSize="11" Foreground="#94A3B8" />
+                        <TextBlock Text="{Binding SecuritySummary}" FontSize="11" Foreground="#94A3B8" />
                         <StackPanel Orientation="Horizontal" Spacing="10">
-                            <TextBlock Text="{Binding CpuCapPercent, StringFormat=CPU Cap: {0}%}" VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding CpuCapPercent, StringFormat=CPU Cap: {0}%}" FontFeatures="tnum" VerticalAlignment="Center" />
                             <Slider Minimum="50" Maximum="100" Value="{Binding CpuCapPercent}" Width="240" />
                             <Button Content="Apply Cap" Command="{Binding ApplyCpuCapCommand}" />
                         </StackPanel>
@@ -59,11 +64,11 @@
                         <StackPanel Spacing="6">
                             <TextBlock Text="PROCESSOR (CPU)" FontSize="11" FontWeight="Bold" Foreground="#00E5FF" />
                             <TextBlock Text="{Binding CpuName}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" />
-                            <TextBlock Text="{Binding CpuLoad, StringFormat={}{0:0.0}%}" FontSize="26" FontWeight="Bold" />
+                            <TextBlock Text="{Binding CpuLoad, StringFormat={}{0:0.0}%}" FontSize="26" FontWeight="Bold" FontFeatures="tnum" />
                             <ProgressBar Minimum="0" Maximum="100" Value="{Binding CpuLoad}" Height="6" />
-                            <TextBlock Text="{Binding CpuTemp, StringFormat=Temp: {0}}" Foreground="#94A3B8" />
-                            <TextBlock Text="{Binding CpuClock, StringFormat=Clock: {0}}" Foreground="#94A3B8" />
-                            <TextBlock Text="{Binding CpuFan, StringFormat=Fan: {0}}" Foreground="#94A3B8" />
+                            <TextBlock Text="{Binding CpuTemp, StringFormat=Temp: {0}}" FontFeatures="tnum" Foreground="#94A3B8" />
+                            <TextBlock Text="{Binding CpuClock, StringFormat=Clock: {0}}" FontFeatures="tnum" Foreground="#94A3B8" />
+                            <TextBlock Text="{Binding CpuFan, StringFormat=Fan: {0}}" FontFeatures="tnum" Foreground="#94A3B8" />
                         </StackPanel>
                     </Border>
 
@@ -71,10 +76,10 @@
                         <StackPanel Spacing="6">
                             <TextBlock Text="GRAPHICS (GPU)" FontSize="11" FontWeight="Bold" Foreground="#00E5FF" />
                             <TextBlock Text="{Binding GpuName}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" />
-                            <TextBlock Text="{Binding GpuLoad, StringFormat={}{0:0.0}%}" FontSize="26" FontWeight="Bold" />
+                            <TextBlock Text="{Binding GpuLoad, StringFormat={}{0:0.0}%}" FontSize="26" FontWeight="Bold" FontFeatures="tnum" />
                             <ProgressBar Minimum="0" Maximum="100" Value="{Binding GpuLoad}" Height="6" />
-                            <TextBlock Text="{Binding GpuVram, StringFormat=VRAM: {0}}" Foreground="#94A3B8" />
-                            <TextBlock Text="{Binding PingResult, StringFormat=Net: {0}}" Foreground="#94A3B8" TextWrapping="Wrap" />
+                            <TextBlock Text="{Binding GpuVram, StringFormat=VRAM: {0}}" FontFeatures="tnum" Foreground="#94A3B8" />
+                            <TextBlock Text="{Binding PingResult, StringFormat=Net: {0}}" FontFeatures="tnum" Foreground="#94A3B8" TextWrapping="Wrap" />
                         </StackPanel>
                     </Border>
 
@@ -82,10 +87,10 @@
                         <StackPanel Spacing="6">
                             <TextBlock Text="MEMORY (RAM)" FontSize="11" FontWeight="Bold" Foreground="#00E5FF" />
                             <TextBlock Text="System Memory" FontWeight="SemiBold" />
-                            <TextBlock Text="{Binding RamLoad, StringFormat={}{0:0.0}%}" FontSize="26" FontWeight="Bold" />
+                            <TextBlock Text="{Binding RamLoad, StringFormat={}{0:0.0}%}" FontSize="26" FontWeight="Bold" FontFeatures="tnum" />
                             <ProgressBar Minimum="0" Maximum="100" Value="{Binding RamLoad}" Height="6" />
-                            <TextBlock Text="{Binding RamUsage}" Foreground="#94A3B8" />
-                            <TextBlock Text="{Binding BatterySummary, StringFormat=Power: {0}}" Foreground="#94A3B8" />
+                            <TextBlock Text="{Binding RamUsage}" FontFeatures="tnum" Foreground="#94A3B8" />
+                            <TextBlock Text="{Binding BatterySummary, StringFormat=Power: {0}}" FontFeatures="tnum" Foreground="#94A3B8" />
                         </StackPanel>
                     </Border>
                 </Grid>
@@ -134,7 +139,7 @@
                                 <DataTemplate x:DataType="models:LinuxProcessItem">
                                     <Grid ColumnDefinitions="*,100,Auto" Margin="0,0,0,6">
                                         <TextBlock Text="{Binding Name}" VerticalAlignment="Center" />
-                                        <TextBlock Grid.Column="1" Text="{Binding MemoryMb, StringFormat={}{0:0.0} MB}" Foreground="#00E5FF" VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="1" Text="{Binding MemoryMb, StringFormat={}{0:0.0} MB}" FontFeatures="tnum" Foreground="#00E5FF" VerticalAlignment="Center" />
                                         <Button Grid.Column="2" Content="Kill" Command="{Binding $parent[Window].((vm:MainViewModel)DataContext).KillProcessCommand}" CommandParameter="{Binding}" />
                                     </Grid>
                                 </DataTemplate>

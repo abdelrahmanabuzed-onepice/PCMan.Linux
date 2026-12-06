@@ -1,5 +1,7 @@
 using System.Globalization;
 using System.IO;
+using System.Net;
+using System.Net.Sockets;
 using System.Text.RegularExpressions;
 using PCMan.Linux.Models;
 
@@ -20,20 +22,53 @@ public static partial class LinuxTelemetryHelper
     [GeneratedRegex("\"installdir\"\\s+\"([^\"]+)\"", RegexOptions.IgnoreCase)]
     private static partial Regex SteamInstallDirRegex();
 
-    [GeneratedRegex(@"(/home/)([^/\r\n\s""']+)")]
+    [GeneratedRegex(@"(/home/)(?!(?:<USER>|linuxbrew)(?:/|$))([^/\r\n\s""']+)")]
     private static partial Regex LinuxHomePathRegex();
 
-    [GeneratedRegex(@"--api-key\s+(\S+)", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"([A-Za-z]:[\\/]+Users[\\/]+)(?!(?:Public|Default(?:\s+User)?|All Users|<USER>|\[REDACTED-USER\])(?:[\\/]|$))([^\\/\r\n\s""']+)", RegexOptions.IgnoreCase)]
+    private static partial Regex WindowsUserPathRegex();
+
+    [GeneratedRegex(@"--api-key(?:\s+|=)(\S+)", RegexOptions.IgnoreCase)]
     private static partial Regex ApiKeyFlagRegex();
 
-    [GeneratedRegex(@"(Bearer\s+)[A-Za-z0-9._\-~+/=]+", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"(?i)(\b(?:proxy-authorization|authorization|x-api-key|api-key)\s*:\s*(?:(?:bearer|basic|token)\s+)?|\b(?:bearer|token)\s+)(?!(?:bearer|basic|token)\s+\[REDACTED\b)(?!\[REDACTED\b)([^\s,;""']+)")]
     private static partial Regex BearerTokenRegex();
 
-    [GeneratedRegex(@"((?:api[_-]?key|password|passwd|pwd|secret|token)\s*[:=]\s*)([^\s,;""']+)", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"((?:api[_-]?key|password|passwd|pwd|secret|client_secret|x-goog-api-key|auth[_-]?token)\s*[:=]\s*)(?!\[REDACTED\b)([^\s,;""']+)", RegexOptions.IgnoreCase)]
     private static partial Regex KeyValueSecretRegex();
 
-    [GeneratedRegex(@"([A-Za-z0-9+.-]+://)([^:\s/@]+):([^@\s/]+)@")]
+    [GeneratedRegex(@"\b(?:sk-(?:ant-|proj-)?[A-Za-z0-9_-]{16,}|gsk_[A-Za-z0-9_-]{16,}|pplx-[A-Za-z0-9_-]{16,}|nvapi-[A-Za-z0-9_-]{12,}|hf_[A-Za-z0-9]{12,}|csk-[A-Za-z0-9_-]{12,}|AQ\.[A-Za-z0-9_-]{16,}|SG\.[A-Za-z0-9._-]{16,}|ghp_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16})\b")]
+    private static partial Regex ProviderApiTokenRegex();
+
+    [GeneratedRegex(@"([A-Za-z0-9+.-]+://)([^@\s/]+)@")]
     private static partial Regex UrlUserInfoRegex();
+
+    [GeneratedRegex(@"(?:curl|wget)\b[^\r\n|]*\|\s*(?:/usr/bin/|/bin/)?(?:ba?sh|dash|zsh|python3?)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex CronPipeToShellRegex();
+
+    [GeneratedRegex(@"(?:/dev/(?:tcp|udp)/[^\s]+|\b(?:nc|ncat|netcat)\b[^\r\n]*(?:\s-e\s|\s-c\s))", RegexOptions.IgnoreCase)]
+    private static partial Regex CronReverseShellRegex();
+
+    [GeneratedRegex(@"\bbase64\s+(?:-d|--decode)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex CronEncodedExecRegex();
+
+    [GeneratedRegex(@"(?:^|[\s;|&""'=])(?:/tmp/|/dev/shm/|/var/tmp/)[A-Za-z0-9._-]+", RegexOptions.IgnoreCase)]
+    private static partial Regex CronVolatilePathRegex();
+
+    [GeneratedRegex(@"\bpython3?\b[^\r\n]*(?:\s-c\s+)[^\r\n]*(?:socket|urllib|requests|pty\.spawn|exec\s*\()", RegexOptions.IgnoreCase)]
+    private static partial Regex CronPythonOneLinerRegex();
+
+    [GeneratedRegex(@"(?:\bLD_(?:PRELOAD|LIBRARY_PATH)=|/etc/ld\.so\.preload)", RegexOptions.IgnoreCase)]
+    private static partial Regex LdPreloadHijackRegex();
+
+    [GeneratedRegex(@"(?:\bPROMPT_COMMAND=|authorized_keys[^\r\n]*\bcommand=)", RegexOptions.IgnoreCase)]
+    private static partial Regex ShellHookPersistenceRegex();
+
+    [GeneratedRegex(@"\[([0-9A-Fa-f:.]{2,45})\]")]
+    private static partial Regex BracketedIpv6Regex();
+
+    [GeneratedRegex(@"(?<![A-Za-z0-9:.])((?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f:.]{0,15})(?![A-Za-z0-9:.])")]
+    private static partial Regex BareIpv6Regex();
 
     [GeneratedRegex(@"(?<![A-Za-z0-9._-])\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b(?![A-Za-z0-9._-])")]
     private static partial Regex Ipv4Regex();
@@ -347,13 +382,25 @@ public static partial class LinuxTelemetryHelper
         string joined = string.Join('\n', selected);
         joined = ControlCharRegex().Replace(joined, string.Empty);
         joined = LinuxHomePathRegex().Replace(joined, "$1<USER>");
+        joined = WindowsUserPathRegex().Replace(joined, "$1<USER>");
         joined = UrlUserInfoRegex().Replace(joined, "$1[REDACTED]@");
         joined = ApiKeyFlagRegex().Replace(joined, "--api-key [REDACTED]");
         joined = BearerTokenRegex().Replace(joined, "$1[REDACTED]");
         joined = KeyValueSecretRegex().Replace(joined, "$1[REDACTED]");
+        joined = ProviderApiTokenRegex().Replace(joined, "[REDACTED]");
+        joined = BracketedIpv6Regex().Replace(joined, m =>
+        {
+            if (!IPAddress.TryParse(m.Groups[1].Value, out IPAddress? addr)) return m.Value;
+            return IsLocalIpAddress(addr) ? m.Value : "[REDACTED-IP]";
+        });
+        joined = BareIpv6Regex().Replace(joined, m =>
+        {
+            if (!IPAddress.TryParse(m.Groups[1].Value, out IPAddress? addr)) return m.Value;
+            return IsLocalIpAddress(addr) ? m.Value : "[REDACTED-IP]";
+        });
         joined = Ipv4Regex().Replace(joined, m =>
         {
-            if (m.Value is "127.0.0.1" or "0.0.0.0")
+            if (IsPrivateOrLoopbackIpv4(m.Value))
             {
                 return m.Value;
             }
@@ -367,5 +414,336 @@ public static partial class LinuxTelemetryHelper
             return "[REDACTED-IP]";
         });
         return joined.Trim();
+    }
+
+    private static bool IsLocalIpAddress(IPAddress addr)
+    {
+        if (addr.AddressFamily == AddressFamily.InterNetwork)
+        {
+            byte[] b = addr.GetAddressBytes();
+            return IsLocalIpv4Bytes(b);
+        }
+        if (addr.AddressFamily != AddressFamily.InterNetworkV6)
+            return false;
+        if (addr.IsIPv4MappedToIPv6)
+            return IsLocalIpv4Bytes(addr.MapToIPv4().GetAddressBytes());
+        if (IPAddress.IsLoopback(addr) || addr.IsIPv6LinkLocal)
+            return true;
+        byte[] bytes = addr.GetAddressBytes();
+        return (bytes[0] & 0xFE) == 0xFC;
+    }
+
+    private static bool IsPrivateOrLoopbackIpv4(string ip)
+    {
+        if (!IPAddress.TryParse(ip, out var addr) ||
+            addr.AddressFamily != AddressFamily.InterNetwork)
+        {
+            return false;
+        }
+
+        return IsLocalIpv4Bytes(addr.GetAddressBytes());
+    }
+
+    private static bool IsLocalIpv4Bytes(byte[] b)
+        => b[0] == 0
+            || b[0] == 10
+            || b[0] == 127
+            || (b[0] == 169 && b[1] == 254)
+            || (b[0] == 172 && b[1] >= 16 && b[1] <= 31)
+            || (b[0] == 192 && b[1] == 168);
+
+    public static (bool Hardened, string Status) EvaluateSshdHardening(string? sshdConfigText)
+    {
+        if (string.IsNullOrWhiteSpace(sshdConfigText))
+        {
+            return (true, "No sshd_config readable / default");
+        }
+
+        string? permitRoot = null;
+        string? passwordAuth = null;
+        string? emptyPasswords = null;
+
+        foreach (string rawLine in sshdConfigText.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
+        {
+            string line = rawLine.Trim();
+            if (line.Length == 0 || line.StartsWith('#'))
+            {
+                continue;
+            }
+
+            string[] parts = line.Split((char[]?)null, 2, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length < 2)
+            {
+                continue;
+            }
+
+            string key = parts[0].ToLowerInvariant();
+            string val = parts[1].Split('#', 2)[0].Trim().ToLowerInvariant();
+            if (key == "permitrootlogin" && permitRoot is null)
+            {
+                permitRoot = val;
+            }
+            else if (key == "passwordauthentication" && passwordAuth is null)
+            {
+                passwordAuth = val;
+            }
+            else if (key == "permitemptypasswords" && emptyPasswords is null)
+            {
+                emptyPasswords = val;
+            }
+        }
+
+        bool rootWeak = permitRoot == "yes";
+        bool passWeak = passwordAuth == "yes";
+        bool emptyWeak = emptyPasswords == "yes";
+        if (rootWeak || passWeak || emptyWeak)
+        {
+            var issues = new List<string>();
+            if (rootWeak) issues.Add("PermitRootLogin yes");
+            if (passWeak) issues.Add("PasswordAuthentication yes");
+            if (emptyWeak) issues.Add("PermitEmptyPasswords yes");
+            return (false, "Weak: " + string.Join(", ", issues));
+        }
+
+        return (true, $"Hardened (Root={permitRoot ?? "default"}, PassAuth={passwordAuth ?? "default"})");
+    }
+
+    public static (bool Hardened, string Status) EvaluateKernelKptrRestrict(string? rawValue)
+        => int.TryParse((rawValue ?? string.Empty).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int v) && v >= 1
+            ? (true, $"Restricted ({v})")
+            : (false, $"Exposed ({(string.IsNullOrWhiteSpace(rawValue) ? "unavailable" : rawValue.Trim())})");
+
+    public static (bool Hardened, string Status) EvaluateKernelPtraceScope(string? rawValue)
+        => int.TryParse((rawValue ?? string.Empty).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int v) && v >= 1
+            ? (true, $"Restricted ({v})")
+            : (false, $"Unrestricted ({(string.IsNullOrWhiteSpace(rawValue) ? "unavailable" : rawValue.Trim())})");
+
+    public static (bool Hardened, string Status) EvaluateKernelDmesgRestrict(string? rawValue)
+        => int.TryParse((rawValue ?? string.Empty).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int v) && v >= 1
+            ? (true, $"Restricted ({v})")
+            : (false, $"Unrestricted ({(string.IsNullOrWhiteSpace(rawValue) ? "unavailable" : rawValue.Trim())})");
+
+    public static (bool Hardened, string Status) EvaluateKernelUnprivilegedBpf(string? rawValue)
+        => int.TryParse((rawValue ?? string.Empty).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int v) && v >= 1
+            ? (true, $"Disabled for non-root ({v})")
+            : (false, $"Allowed ({(string.IsNullOrWhiteSpace(rawValue) ? "unavailable" : rawValue.Trim())})");
+
+    public static (bool Hardened, string Status) EvaluateSudoNopasswdRules(string? sudoersText)
+    {
+        if (string.IsNullOrWhiteSpace(sudoersText))
+        {
+            return (true, "No passwordless sudo rules found");
+        }
+
+        int hits = 0;
+        bool wildcardAll = false;
+        foreach (string rawLine in sudoersText.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
+        {
+            string line = rawLine.Trim();
+            if (line.Length == 0 || line.StartsWith('#'))
+            {
+                continue;
+            }
+            if (line.StartsWith("Defaults", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            if (line.Contains("NOPASSWD:", StringComparison.OrdinalIgnoreCase))
+            {
+                hits++;
+                if (line.Contains("ALL", StringComparison.OrdinalIgnoreCase))
+                {
+                    wildcardAll = true;
+                }
+            }
+        }
+
+        if (hits == 0)
+        {
+            return (true, "No passwordless sudo rules found");
+        }
+
+        return wildcardAll
+            ? (false, $"High risk: {hits} NOPASSWD ALL rule(s) active")
+            : (false, $"Caution: {hits} NOPASSWD rule(s) active");
+    }
+
+    public static (int Score, string Summary) ComputeLinuxSecuritySummary(IEnumerable<LinuxSecurityCheckItem> checks)
+    {
+        var list = checks.ToList();
+        if (list.Count == 0)
+        {
+            return (0, "Security Score: 0/100 (0/0 checks hardened)");
+        }
+
+        int passed = list.Count(c => c.IsHealthy);
+        int score = (int)Math.Round((passed / (double)list.Count) * 100.0);
+        return (score, $"Security Score: {score}/100 ({passed}/{list.Count} checks hardened)");
+    }
+
+    /// <summary>
+    /// Scans cron and user systemd unit definitions for pipe-to-shell, reverse shells,
+    /// decoded payloads, or execution directly out of volatile staging paths.
+    /// </summary>
+    public static (bool Hardened, string Status) EvaluateLinuxPersistenceRisks(string? rawPersistenceText)
+    {
+        if (string.IsNullOrWhiteSpace(rawPersistenceText))
+        {
+            return (true, "No suspicious cron/systemd persistence rules detected");
+        }
+
+        int hits = 0;
+        bool hasHigh = false;
+        var flags = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (string rawLine in rawPersistenceText.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
+        {
+            string line = rawLine.Trim();
+            if (line.Length == 0 || line.StartsWith('#'))
+            {
+                continue;
+            }
+
+            bool matched = false;
+            if (CronPipeToShellRegex().IsMatch(line))
+            {
+                hasHigh = true;
+                matched = true;
+                flags.Add("pipe-to-shell");
+            }
+            if (CronReverseShellRegex().IsMatch(line))
+            {
+                hasHigh = true;
+                matched = true;
+                flags.Add("reverse-shell");
+            }
+            if (CronEncodedExecRegex().IsMatch(line))
+            {
+                matched = true;
+                flags.Add("base64-decode");
+            }
+            if (CronVolatilePathRegex().IsMatch(line))
+            {
+                matched = true;
+                flags.Add("volatile-staging-path");
+            }
+            if (CronPythonOneLinerRegex().IsMatch(line))
+            {
+                hasHigh = true;
+                matched = true;
+                flags.Add("python-cradle");
+            }
+            if (LdPreloadHijackRegex().IsMatch(line))
+            {
+                hasHigh = true;
+                matched = true;
+                flags.Add("ld-preload-hijack");
+            }
+            if (ShellHookPersistenceRegex().IsMatch(line))
+            {
+                matched = true;
+                flags.Add("shell-hook");
+            }
+
+            if (matched)
+            {
+                hits++;
+            }
+        }
+
+        if (hits == 0)
+        {
+            return (true, "No suspicious cron/systemd persistence rules detected");
+        }
+
+        string severity = hasHigh ? "HIGH" : "MEDIUM";
+        return (false, $"Alert ({severity}): {hits} suspicious cron/systemd rule(s) ({string.Join(", ", flags)})");
+    }
+
+    public static (bool Hardened, string Status) EvaluateLdPreloadFile(string? rawContent)
+    {
+        if (string.IsNullOrWhiteSpace(rawContent))
+        {
+            return (true, "No global /etc/ld.so.preload entries");
+        }
+
+        var entries = rawContent.Replace("\r\n", "\n", StringComparison.Ordinal)
+            .Split('\n')
+            .Select(l => l.Trim())
+            .Where(l => l.Length > 0 && !l.StartsWith('#'))
+            .ToList();
+        if (entries.Count == 0)
+        {
+            return (true, "No active /etc/ld.so.preload entries");
+        }
+
+        string preview = SanitizeLinuxLogs(string.Join(", ", entries.Take(3)), maxLines: 1);
+        return (false, $"Alert (HIGH): {entries.Count} /etc/ld.so.preload library hook(s): {preview}");
+    }
+
+    /// <summary>
+    /// Neutralizes spreadsheet formula injection prefixes while preserving signed numeric values.
+    /// </summary>
+    public static string SanitizeCsvCell(string? value)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return string.Empty;
+        }
+
+        string safeValue = SanitizeLinuxLogs(value, maxLines: 0);
+        string trimmedStart = safeValue.TrimStart();
+        if (trimmedStart.Length > 0 && trimmedStart[0] is '=' or '+' or '-' or '@' or '\t' or '\r')
+        {
+            if (trimmedStart[0] is '+' or '-' &&
+                double.TryParse(trimmedStart, NumberStyles.Float, CultureInfo.InvariantCulture, out _))
+            {
+                return safeValue;
+            }
+
+            return "'" + safeValue;
+        }
+
+        return safeValue;
+    }
+
+    /// <summary>
+    /// Reads dynamic virtual files (/proc, /sys) using FileShare.ReadWrite | FileShare.Delete
+    /// so kernel updates never raise spurious sharing-violation IOExceptions.
+    /// </summary>
+    public static string ReadSharedTextSafe(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+        {
+            return string.Empty;
+        }
+
+        try
+        {
+            using var fs = new FileStream(
+                path,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete,
+                bufferSize: 4096,
+                FileOptions.SequentialScan);
+            using var reader = new StreamReader(fs, leaveOpen: false);
+            return reader.ReadToEnd();
+        }
+        catch
+        {
+            return string.Empty;
+        }
+    }
+
+    public static IReadOnlyList<string> ReadSharedLinesSafe(string path)
+    {
+        string text = ReadSharedTextSafe(path);
+        if (string.IsNullOrEmpty(text))
+        {
+            return Array.Empty<string>();
+        }
+
+        return text.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None);
     }
 }

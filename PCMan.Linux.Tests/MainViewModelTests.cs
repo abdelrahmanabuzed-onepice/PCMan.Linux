@@ -43,6 +43,60 @@ public sealed class MainViewModelTests
     }
 
     [Fact]
+    public async Task MainViewModel_V229ParityCommands_UpdateDnsSecurityAuditAndAccent()
+    {
+        var stub = new StubLinuxSystemService();
+        var vm = new MainViewModel(stub, startTimer: false);
+
+        await vm.RunDnsBenchmarkCommand.ExecuteAsync(null);
+        Assert.Equal(2, vm.DnsBenchmarks.Count);
+        Assert.Contains("Cloudflare", vm.DnsSummary);
+        Assert.Contains("1.1.1.1", vm.DnsSummary);
+
+        vm.RunSecurityAuditCommand.Execute(null);
+        Assert.Equal(2, vm.SecurityChecks.Count);
+        Assert.Contains("1/2 healthy", vm.SecuritySummary);
+
+        await vm.ExportAuditMarkdownCommand.ExecuteAsync(null);
+        Assert.Contains("audit.md", vm.StatusMessage);
+
+        vm.CpuCapPercent = 80;
+        vm.SwitchAccentCommand.Execute("#FF2A85");
+        Assert.Equal("#FF2A85", vm.AccentHex);
+        Assert.NotNull(stub.SavedSettings);
+        Assert.Equal(80, stub.SavedSettings!.CpuCapPercent);
+        Assert.Equal("#FF2A85", stub.SavedSettings.ThemeAccentHex);
+    }
+
+    [Fact]
+    public void LinuxSystemService_SettingsPersistence_SavesAndClampsBounds()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"pcman_linux_test_{Guid.NewGuid():N}");
+        string settingsFile = Path.Combine(tempDir, "settings.json");
+        try
+        {
+            var svc = new LinuxSystemService(settingsFile);
+            svc.SaveSettings(new LinuxSettings(CpuCapPercent: 150, AutoCoolGuard: true, AutoCoolTempC: 120, ThemeAccentHex: "#00FF9D"));
+            Assert.True(File.Exists(settingsFile));
+
+            LinuxSettings loaded = svc.LoadSettings();
+            Assert.Equal(100, loaded.CpuCapPercent);
+            Assert.Equal(95, loaded.AutoCoolTempC);
+            Assert.Equal("#00FF9D", loaded.ThemeAccentHex);
+
+            svc.SaveSettings(new LinuxSettings(CpuCapPercent: 10, AutoCoolGuard: false, AutoCoolTempC: 30, ThemeAccentHex: "#00E5FF"));
+            LinuxSettings clampedLow = svc.LoadSettings();
+            Assert.Equal(50, clampedLow.CpuCapPercent);
+            Assert.Equal(65, clampedLow.AutoCoolTempC);
+            Assert.False(clampedLow.AutoCoolGuard);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
     public void LinuxSystemService_KillProcess_RefusesProtectedInitAndSelfPids()
     {
         var service = new LinuxSystemService();
@@ -61,6 +115,7 @@ public sealed class MainViewModelTests
         public string? LastPowerMode { get; private set; }
         public int? LastCpuCap { get; private set; }
         public int? LastKilledPid { get; private set; }
+        public LinuxSettings? SavedSettings { get; private set; }
 
         public Task<LinuxSnapshot> GetSnapshotAsync()
             => Task.FromResult(new LinuxSnapshot(
@@ -103,5 +158,24 @@ public sealed class MainViewModelTests
         public Task<string> PingHostAsync(string host) => Task.FromResult($"{host}: 12 ms");
 
         public string ScanLinuxErrorLogs() => "sanitized log output";
+
+        public Task<IReadOnlyList<LinuxDnsBenchmarkItem>> RunDnsBenchmarkAsync()
+            => Task.FromResult<IReadOnlyList<LinuxDnsBenchmarkItem>>([
+                new LinuxDnsBenchmarkItem("Cloudflare", "1.1.1.1", 11.4, true),
+                new LinuxDnsBenchmarkItem("Google DNS", "8.8.8.8", 18.2, true)
+            ]);
+
+        public IReadOnlyList<LinuxSecurityCheckItem> RunLinuxSecurityAudit()
+            => [
+                new LinuxSecurityCheckItem("Firewall", "Active", true),
+                new LinuxSecurityCheckItem("OpenSSH", "Running", false)
+            ];
+
+        public Task<string> ExportLinuxMarkdownAuditAsync(LinuxSnapshot snap)
+            => Task.FromResult("/tmp/audit.md");
+
+        public LinuxSettings LoadSettings() => SavedSettings ?? new LinuxSettings();
+
+        public void SaveSettings(LinuxSettings settings) => SavedSettings = settings;
     }
 }
