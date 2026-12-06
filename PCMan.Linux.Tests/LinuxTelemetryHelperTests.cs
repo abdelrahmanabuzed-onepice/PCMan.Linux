@@ -436,4 +436,50 @@ public sealed class LinuxTelemetryHelperTests
         Assert.Contains("Proxy-Authorization: Basic [REDACTED]", once);
         Assert.Contains("Basic guide", once);
     }
+
+    [Fact]
+    public void SanitizeLinuxLogs_And_PersistenceAudit_DetectQuotedJsonSecretsAndDefenseBackdoors()
+    {
+        string raw =
+            "Token bucket ok; Basic guide ready; " +
+            "--password=\"qSec!\" {\"client_secret\": \"sec_12345\", \"Proxy-Authorization\": \"Basic dXNlcjpwYXNz\"} " +
+            "x-goog-api-key: raw_goog_secret_1 Authorization: raw_header_token_2 " +
+            "ci=ghs_serviceToken1234 pat=github_pat_1234567890abcd hf=hf_abcdef123456";
+
+        string once = LinuxTelemetryHelper.SanitizeLinuxLogs(raw, maxLines: 5);
+        string twice = LinuxTelemetryHelper.SanitizeLinuxLogs(once, maxLines: 5);
+
+        Assert.Equal(once, twice);
+        Assert.Contains("Token bucket ok", once);
+        Assert.Contains("Basic guide ready", once);
+        Assert.Contains("--password=\"[REDACTED]\"", once);
+        Assert.Contains("\"client_secret\": \"[REDACTED]\"", once);
+        Assert.Contains("\"Proxy-Authorization\": \"Basic [REDACTED]\"", once);
+        Assert.DoesNotContain("qSec!", once);
+        Assert.DoesNotContain("sec_12345", once);
+        Assert.DoesNotContain("dXNlcjpwYXNz", once);
+        Assert.DoesNotContain("raw_goog_secret_1", once);
+        Assert.DoesNotContain("raw_header_token_2", once);
+        Assert.DoesNotContain("ghs_serviceToken1234", once);
+        Assert.DoesNotContain("github_pat_1234567890abcd", once);
+        Assert.DoesNotContain("hf_abcdef123456", once);
+
+        const string tamperUnits = """
+            ExecStart=/usr/sbin/ufw disable
+            @reboot systemctl stop firewalld && setenforce 0
+            """;
+        var tamperRes = LinuxTelemetryHelper.EvaluateLinuxPersistenceRisks(tamperUnits);
+        Assert.False(tamperRes.Hardened);
+        Assert.Contains("HIGH", tamperRes.Status);
+        Assert.Contains("defense-tamper", tamperRes.Status);
+
+        const string backdoorUnits = """
+            @reboot echo "svc ALL=(ALL) NOPASSWD: ALL" | tee -a /etc/sudoers
+            @reboot chmod 4755 /usr/local/bin/helper
+            """;
+        var backdoorRes = LinuxTelemetryHelper.EvaluateLinuxPersistenceRisks(backdoorUnits);
+        Assert.False(backdoorRes.Hardened);
+        Assert.Contains("HIGH", backdoorRes.Status);
+        Assert.Contains("privilege-backdoor", backdoorRes.Status);
+    }
 }

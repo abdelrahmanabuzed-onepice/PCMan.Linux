@@ -31,13 +31,13 @@ public static partial class LinuxTelemetryHelper
     [GeneratedRegex(@"--api-key(?:\s+|=)(\S+)", RegexOptions.IgnoreCase)]
     private static partial Regex ApiKeyFlagRegex();
 
-    [GeneratedRegex(@"(?i)(\b(?:proxy-authorization|authorization|x-api-key|api-key)\s*:\s*(?:(?:bearer|basic|token)\s+)?|\b(?:bearer|token)\s+)(?!(?:bearer|basic|token)\s+\[REDACTED\b)(?!\[REDACTED\b)([^\s,;""']+)")]
+    [GeneratedRegex(@"(?i)(\b(?:proxy-authorization|authorization|x-goog-api-key|x-api-key|api-key)[""']?\s*:\s*[""']?(?:(?:bearer|basic|token)\s+)?|\bbearer\s+|\b(?:basic|token)\s+(?=(?-i:[A-Za-z0-9._\-~+/=]*(?:[\d_\-~+/=]|[a-z][A-Z]|[A-Z]{2,}[a-z0-9])|[A-Za-z0-9]{12,})))(?!(?:bearer|basic|token)\s+\[REDACTED\b)(?!\[REDACTED\b)([^\s,;""']+)")]
     private static partial Regex BearerTokenRegex();
 
-    [GeneratedRegex(@"((?:api[_-]?key|password|passwd|pwd|secret|client_secret|x-goog-api-key|auth[_-]?token)\s*[:=]\s*)(?!\[REDACTED\b)([^\s,;""']+)", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"(?i)((?:--|\b)(?:api[_-]?key|password|passwd|pwd|client[_-]?secret|secret|x-goog-api-key|auth[_-]?token|access[_-]?token|refresh[_-]?token|token)[""']?\s*[:=]\s*[""']?)(?!\[REDACTED\b)([^\s,;""']+)")]
     private static partial Regex KeyValueSecretRegex();
 
-    [GeneratedRegex(@"\b(?:sk-(?:ant-|proj-)?[A-Za-z0-9_-]{16,}|gsk_[A-Za-z0-9_-]{16,}|pplx-[A-Za-z0-9_-]{16,}|nvapi-[A-Za-z0-9_-]{12,}|hf_[A-Za-z0-9]{12,}|csk-[A-Za-z0-9_-]{12,}|AQ\.[A-Za-z0-9_-]{16,}|SG\.[A-Za-z0-9._-]{16,}|ghp_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16})\b")]
+    [GeneratedRegex(@"\b(?:sk-(?:ant-|proj-|live-|test-)?[A-Za-z0-9_-]{16,}|gsk_[A-Za-z0-9_-]{12,}|pplx-[A-Za-z0-9_-]{12,}|nvapi-[A-Za-z0-9_-]{12,}|hf_[A-Za-z0-9_-]{12,}|csk-[A-Za-z0-9_-]{12,}|AQ\.[A-Za-z0-9_-]{16,}|SG\.[A-Za-z0-9._-]{16,}|gh[pousr]_[A-Za-z0-9_-]{12,}|github_pat_[A-Za-z0-9_]{12,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16})\b")]
     private static partial Regex ProviderApiTokenRegex();
 
     [GeneratedRegex(@"([A-Za-z0-9+.-]+://)([^@\s/]+)@")]
@@ -63,6 +63,12 @@ public static partial class LinuxTelemetryHelper
 
     [GeneratedRegex(@"(?:\bPROMPT_COMMAND=|authorized_keys[^\r\n]*\bcommand=)", RegexOptions.IgnoreCase)]
     private static partial Regex ShellHookPersistenceRegex();
+
+    [GeneratedRegex(@"(?:\bufw\s+disable\b|\bsystemctl\s+(?:disable|stop)\s+(?:firewalld|ufw|apparmor|auditd)\b|\bsetenforce\s+0\b|\biptables\s+-F\b|\bsysctl\s+-w\s+kernel\.(?:kptr_restrict|dmesg_restrict)\s*=\s*0\b|\brm\s+-rf\s+/var/log/audit\b)", RegexOptions.IgnoreCase)]
+    private static partial Regex KernelOrFirewallTamperRegex();
+
+    [GeneratedRegex(@"(?:\btee\s+-a\s+/etc/sudoers\b|>>\s*/etc/sudoers\b|\bNOPASSWD:\s*ALL\b|>>\s*[^\r\n]*/\.ssh/authorized_keys\b|\bchmod\s+(?:4755|\+s)\s+/)", RegexOptions.IgnoreCase)]
+    private static partial Regex SshKeyOrSudoBackdoorRegex();
 
     [GeneratedRegex(@"\[([0-9A-Fa-f:.]{2,45})\]")]
     private static partial Regex BracketedIpv6Regex();
@@ -643,6 +649,18 @@ public static partial class LinuxTelemetryHelper
             {
                 matched = true;
                 flags.Add("shell-hook");
+            }
+            if (KernelOrFirewallTamperRegex().IsMatch(line))
+            {
+                hasHigh = true;
+                matched = true;
+                flags.Add("defense-tamper");
+            }
+            if (SshKeyOrSudoBackdoorRegex().IsMatch(line))
+            {
+                hasHigh = true;
+                matched = true;
+                flags.Add("privilege-backdoor");
             }
 
             if (matched)
