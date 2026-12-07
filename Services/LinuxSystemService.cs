@@ -219,6 +219,10 @@ public sealed class LinuxSystemService : ILinuxSystemService
 
     public async Task<string> PingHostAsync(string host)
     {
+        if (string.IsNullOrWhiteSpace(host) || host.IndexOfAny(['\r', '\n', '\0']) >= 0)
+        {
+            return "Invalid ping host.";
+        }
         string safeHost = LinuxTelemetryHelper.SanitizeLinuxLogs(host, maxLines: 1);
         try
         {

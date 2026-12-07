@@ -22,10 +22,10 @@ public static partial class LinuxTelemetryHelper
     [GeneratedRegex("\"installdir\"\\s+\"([^\"]+)\"", RegexOptions.IgnoreCase)]
     private static partial Regex SteamInstallDirRegex();
 
-    [GeneratedRegex(@"(/home/)(?!(?:<USER>|linuxbrew)(?:/|$))([^/\r\n\s""']+)")]
+    [GeneratedRegex(@"(/home/)(?!(?:<USER>|linuxbrew|\[REDACTED-USER\])(?:/|$))([^/\r\n\s""';<>]+)")]
     private static partial Regex LinuxHomePathRegex();
 
-    [GeneratedRegex(@"([A-Za-z]:[\\/]+Users[\\/]+)(?!(?:Public|Default(?:\s+User)?|All Users|<USER>|\[REDACTED-USER\])(?:[\\/]|$))([^\\/\r\n\s""']+)", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"([A-Za-z]:[\\/]+Users[\\/]+)(?!(?:Public|Default(?:\s+User)?|All Users|<USER>|\[REDACTED-USER\])(?:[\\/]|$))([^\\/:*?""<>|\r\n\s';]+)", RegexOptions.IgnoreCase)]
     private static partial Regex WindowsUserPathRegex();
 
     [GeneratedRegex(@"--api-key(?:\s+|=)(\S+)", RegexOptions.IgnoreCase)]
@@ -34,16 +34,16 @@ public static partial class LinuxTelemetryHelper
     [GeneratedRegex(@"(?i)(\b(?:proxy-authorization|authorization|x-goog-api-key|x-api-key|api-key)[""']?\s*:\s*[""']?(?:(?:bearer|basic|token)\s+)?|\bbearer\s+|\b(?:basic|token)\s+(?=(?-i:[A-Za-z0-9._\-~+/=]*(?:[\d_\-~+/=]|[a-z][A-Z]|[A-Z]{2,}[a-z0-9])|[A-Za-z0-9]{12,})))(?!(?:bearer|basic|token)\s+\[REDACTED\b)(?!\[REDACTED\b)([^\s,;""']+)")]
     private static partial Regex BearerTokenRegex();
 
-    [GeneratedRegex(@"(?i)((?:--|\b)(?:api[_-]?key|password|passwd|pwd|client[_-]?secret|secret|x-goog-api-key|auth[_-]?token|access[_-]?token|refresh[_-]?token|token)[""']?\s*[:=]\s*[""']?)(?!\[REDACTED\b)([^\s,;""']+)")]
+    [GeneratedRegex(@"(?i)((?:--|\b)(?:api[_-]?key|password|passwd|pwd|client[_-]?secret|secret[_-]?key|secret|x-goog-api-key|auth[_-]?token|access[_-]?token|refresh[_-]?token|token)[""']?\s*[:=]\s*[""']?)(?!\[REDACTED\b)([^\s,;""']+)")]
     private static partial Regex KeyValueSecretRegex();
 
-    [GeneratedRegex(@"\b(?:sk-(?:ant-|proj-|live-|test-)?[A-Za-z0-9_-]{16,}|gsk_[A-Za-z0-9_-]{12,}|pplx-[A-Za-z0-9_-]{12,}|nvapi-[A-Za-z0-9_-]{12,}|hf_[A-Za-z0-9_-]{12,}|csk-[A-Za-z0-9_-]{12,}|AQ\.[A-Za-z0-9_-]{16,}|SG\.[A-Za-z0-9._-]{16,}|gh[pousr]_[A-Za-z0-9_-]{12,}|github_pat_[A-Za-z0-9_]{12,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16})\b")]
+    [GeneratedRegex(@"\b(?:sk-(?:ant-|proj-|live-|test-)?[A-Za-z0-9_-]{12,}|gsk_[A-Za-z0-9_-]{12,}|pplx-[A-Za-z0-9_-]{12,}|nvapi-[A-Za-z0-9_-]{12,}|hf_[A-Za-z0-9_-]{12,}|csk-[A-Za-z0-9_-]{12,}|AQ\.[A-Za-z0-9_-]{12,}|SG\.[A-Za-z0-9._-]{12,}|gh[pousr]_[A-Za-z0-9_-]{12,}|github_pat_[A-Za-z0-9_]{12,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16})\b")]
     private static partial Regex ProviderApiTokenRegex();
 
     [GeneratedRegex(@"([A-Za-z0-9+.-]+://)([^@\s/]+)@")]
     private static partial Regex UrlUserInfoRegex();
 
-    [GeneratedRegex(@"(?:curl|wget)\b[^\r\n|]*\|\s*(?:/usr/bin/|/bin/)?(?:ba?sh|dash|zsh|python3?)\b", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"(?:(?:curl|wget)\b[^\r\n|]*\|\s*(?:/usr/bin/|/bin/)?(?:ba?sh|dash|zsh|python3?|perl|php|ruby)\b|\beval\s+[""']?\$\(\s*(?:curl|wget)\b)", RegexOptions.IgnoreCase)]
     private static partial Regex CronPipeToShellRegex();
 
     [GeneratedRegex(@"(?:/dev/(?:tcp|udp)/[^\s]+|\b(?:nc|ncat|netcat)\b[^\r\n]*(?:\s-e\s|\s-c\s))", RegexOptions.IgnoreCase)]
@@ -64,10 +64,10 @@ public static partial class LinuxTelemetryHelper
     [GeneratedRegex(@"(?:\bPROMPT_COMMAND=|authorized_keys[^\r\n]*\bcommand=)", RegexOptions.IgnoreCase)]
     private static partial Regex ShellHookPersistenceRegex();
 
-    [GeneratedRegex(@"(?:\bufw\s+disable\b|\bsystemctl\s+(?:disable|stop)\s+(?:firewalld|ufw|apparmor|auditd)\b|\bsetenforce\s+0\b|\biptables\s+-F\b|\bsysctl\s+-w\s+kernel\.(?:kptr_restrict|dmesg_restrict)\s*=\s*0\b|\brm\s+-rf\s+/var/log/audit\b)", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"(?:\bufw\s+disable\b|\bsystemctl\s+(?:disable|stop)\s+(?:firewalld|ufw|apparmor|auditd)\b|\bsetenforce\s+0\b|\biptables\s+-F\b|\bsysctl\s+-w\s+kernel\.(?:kptr_restrict|dmesg_restrict|yama\.ptrace_scope)\s*=\s*0\b|\brm\s+-rf\s+/var/log/audit\b|>\s*/var/log/(?:auth\.log|secure|wtmp|btmp|syslog)\b|\binsmod\s+(?:/tmp/|/dev/shm/))", RegexOptions.IgnoreCase)]
     private static partial Regex KernelOrFirewallTamperRegex();
 
-    [GeneratedRegex(@"(?:\btee\s+-a\s+/etc/sudoers\b|>>\s*/etc/sudoers\b|\bNOPASSWD:\s*ALL\b|>>\s*[^\r\n]*/\.ssh/authorized_keys\b|\bchmod\s+(?:4755|\+s)\s+/)", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"(?:\btee\s+-a\s+/etc/sudoers(?:\.d/[^\s]+)?\b|>>\s*/etc/sudoers(?:\.d/[^\s]+)?\b|\bNOPASSWD:\s*ALL\b|>>\s*[^\r\n]*/\.ssh/authorized_keys\b|\bchmod\s+(?:4755|\+s)\s+/)", RegexOptions.IgnoreCase)]
     private static partial Regex SshKeyOrSudoBackdoorRegex();
 
     [GeneratedRegex(@"\[([0-9A-Fa-f:.]{2,45})\]")]
@@ -424,6 +424,10 @@ public static partial class LinuxTelemetryHelper
 
     private static bool IsLocalIpAddress(IPAddress addr)
     {
+        if (addr.Equals(IPAddress.IPv6Any) || addr.Equals(IPAddress.Any))
+        {
+            return true;
+        }
         if (addr.AddressFamily == AddressFamily.InterNetwork)
         {
             byte[] b = addr.GetAddressBytes();
@@ -468,6 +472,8 @@ public static partial class LinuxTelemetryHelper
         string? permitRoot = null;
         string? passwordAuth = null;
         string? emptyPasswords = null;
+        string? permitUserEnv = null;
+        string? hostbasedAuth = null;
 
         foreach (string rawLine in sshdConfigText.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
         {
@@ -497,17 +503,29 @@ public static partial class LinuxTelemetryHelper
             {
                 emptyPasswords = val;
             }
+            else if (key == "permituserenvironment" && permitUserEnv is null)
+            {
+                permitUserEnv = val;
+            }
+            else if (key == "hostbasedauthentication" && hostbasedAuth is null)
+            {
+                hostbasedAuth = val;
+            }
         }
 
         bool rootWeak = permitRoot == "yes";
         bool passWeak = passwordAuth == "yes";
         bool emptyWeak = emptyPasswords == "yes";
-        if (rootWeak || passWeak || emptyWeak)
+        bool envWeak = permitUserEnv == "yes";
+        bool hostAuthWeak = hostbasedAuth == "yes";
+        if (rootWeak || passWeak || emptyWeak || envWeak || hostAuthWeak)
         {
             var issues = new List<string>();
             if (rootWeak) issues.Add("PermitRootLogin yes");
             if (passWeak) issues.Add("PasswordAuthentication yes");
             if (emptyWeak) issues.Add("PermitEmptyPasswords yes");
+            if (envWeak) issues.Add("PermitUserEnvironment yes");
+            if (hostAuthWeak) issues.Add("HostbasedAuthentication yes");
             return (false, "Weak: " + string.Join(", ", issues));
         }
 
