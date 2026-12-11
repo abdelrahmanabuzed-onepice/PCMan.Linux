@@ -185,18 +185,28 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     private async Task ExportAuditMarkdownAsync()
     {
-        LinuxSnapshot snap = await _service.GetSnapshotAsync();
-        string path = await _service.ExportLinuxMarkdownAuditAsync(snap);
-        StatusMessage = string.IsNullOrWhiteSpace(path) ? "Export unavailable." : $"Exported Linux Audit: {path}";
+        try
+        {
+            LinuxSnapshot snap = await _service.GetSnapshotAsync();
+            string path = await _service.ExportLinuxMarkdownAuditAsync(snap);
+            StatusMessage = string.IsNullOrWhiteSpace(path)
+                ? "Export unavailable."
+                : LinuxTelemetryHelper.SanitizeLinuxLogs($"Exported Linux Audit: {path}", maxLines: 1);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            StatusMessage = LinuxTelemetryHelper.SanitizeLinuxLogs($"Export blocked: {ex.Message}", maxLines: 1);
+        }
     }
 
     [RelayCommand]
     private void SwitchAccent(string? hex)
     {
         if (string.IsNullOrWhiteSpace(hex)) return;
-        AccentHex = hex;
+        string safeHex = LinuxTelemetryHelper.SanitizeAccentHex(hex, AccentHex);
+        AccentHex = safeHex;
         var current = _service.LoadSettings();
-        _service.SaveSettings(current with { CpuCapPercent = CpuCapPercent, ThemeAccentHex = hex });
-        StatusMessage = $"Accent switched to {hex} and saved.";
+        _service.SaveSettings(current with { CpuCapPercent = CpuCapPercent, ThemeAccentHex = safeHex });
+        StatusMessage = $"Accent switched to {safeHex} and saved.";
     }
 }

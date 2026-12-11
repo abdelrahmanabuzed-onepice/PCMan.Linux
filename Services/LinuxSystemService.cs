@@ -52,13 +52,13 @@ public sealed class LinuxSystemService : ILinuxSystemService
     public async Task<string> ApplyPowerModeAsync(string mode)
     {
         string safeMode = mode is "power-saver" or "balanced" or "performance" ? mode : "balanced";
-        if (TryRunCommand("powerprofilesctl", $"set {safeMode}", out _))
+        if (TryRunCommandArgs("powerprofilesctl", out _, "set", safeMode))
         {
             return $"Applied powerprofilesctl '{safeMode}'.";
         }
 
         string tunedProfile = LinuxTelemetryHelper.MapPowerModeToTunedProfile(safeMode);
-        if (TryRunCommand("tuned-adm", $"profile {tunedProfile}", out _))
+        if (TryRunCommandArgs("tuned-adm", out _, "profile", tunedProfile))
         {
             return $"Applied tuned-adm '{tunedProfile}'.";
         }
@@ -99,18 +99,7 @@ public sealed class LinuxSystemService : ILinuxSystemService
 
         foreach (string dir in dirs.Where(Directory.Exists))
         {
-            foreach (string file in Directory.EnumerateFiles(dir, "*", new EnumerationOptions { IgnoreInaccessible = true, RecurseSubdirectories = true }))
-            {
-                try
-                {
-                    File.Delete(file);
-                    freedFiles++;
-                }
-                catch
-                {
-                    // Skip locked files.
-                }
-            }
+            freedFiles += LinuxTelemetryHelper.CleanDirectorySafeNoSymlinkFollow(dir);
         }
 
         bool dropped = await RunPrivilegedShellAsync("sync && echo 3 > /proc/sys/vm/drop_caches");
@@ -154,7 +143,7 @@ public sealed class LinuxSystemService : ILinuxSystemService
         }
         catch (Exception ex)
         {
-            return $"Failed to kill PID {pid}: {ex.Message}";
+            return $"Failed to kill PID {pid}: {LinuxTelemetryHelper.SanitizeLinuxLogs(ex.Message, maxLines: 1)}";
         }
     }
 
@@ -171,11 +160,21 @@ public sealed class LinuxSystemService : ILinuxSystemService
 
         foreach (string dir in steamRoots.Where(Directory.Exists))
         {
+            if (LinuxTelemetryHelper.HasSymlinkOrReparseInPath(dir))
+            {
+                continue;
+            }
+
             foreach (string acf in Directory.EnumerateFiles(dir, "appmanifest_*.acf"))
             {
                 try
                 {
-                    string txt = File.ReadAllText(acf);
+                    if (LinuxTelemetryHelper.HasSymlinkOrReparseInPath(acf))
+                    {
+                        continue;
+                    }
+
+                    string txt = LinuxTelemetryHelper.ReadSafeTextFile(acf, maxBytes: 1024 * 1024);
                     LinuxGameItem? item = LinuxTelemetryHelper.ParseSteamAppManifest(txt, dir);
                     if (item is not null)
                     {
@@ -219,15 +218,19 @@ public sealed class LinuxSystemService : ILinuxSystemService
 
     public async Task<string> PingHostAsync(string host)
     {
-        if (string.IsNullOrWhiteSpace(host) || host.IndexOfAny(['\r', '\n', '\0']) >= 0)
+        string trimmedHost = (host ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(trimmedHost) ||
+            trimmedHost.Length > 255 ||
+            trimmedHost.StartsWith('-') ||
+            trimmedHost.Any(char.IsControl))
         {
             return "Invalid ping host.";
         }
-        string safeHost = LinuxTelemetryHelper.SanitizeLinuxLogs(host, maxLines: 1);
+        string safeHost = LinuxTelemetryHelper.SanitizeLinuxLogs(trimmedHost, maxLines: 1);
         try
         {
             using var ping = new Ping();
-            PingReply reply = await ping.SendPingAsync(host, 2000);
+            PingReply reply = await ping.SendPingAsync(trimmedHost, 2000);
             return reply.Status == IPStatus.Success ? $"{safeHost}: {reply.RoundtripTime} ms" : $"{safeHost}: {reply.Status}";
         }
         catch (Exception ex)
@@ -296,58 +299,87 @@ public sealed class LinuxSystemService : ILinuxSystemService
         bool sshRunning = TryRunCommand("systemctl", "is-active sshd", out string sshOut) && sshOut.Trim() == "active";
         checks.Add(new LinuxSecurityCheckItem("OpenSSH Daemon (sshd)", sshRunning ? "Running (Check Keys)" : "Stopped", !sshRunning));
 
-        if (File.Exists("/etc/ssh/sshd_config"))
+        var sshDropIns = new List<string>();
+        if (Directory.Exists("/etc/ssh/sshd_config.d"))
         {
             try
             {
-                var (sshHardened, sshStatus) = LinuxTelemetryHelper.EvaluateSshdHardening(File.ReadAllText("/etc/ssh/sshd_config"));
-                checks.Add(new LinuxSecurityCheckItem("SSH Config Policy", sshStatus, sshHardened));
+                foreach (string conf in Directory.EnumerateFiles("/etc/ssh/sshd_config.d", "*.conf").OrderBy(p => p, StringComparer.Ordinal))
+                {
+                    string txt = LinuxTelemetryHelper.ReadSharedTextSafe(conf);
+                    if (!string.IsNullOrEmpty(txt)) sshDropIns.Add(txt);
+                }
             }
             catch { }
         }
+        string? mainSshConfig = null;
+        if (File.Exists("/etc/ssh/sshd_config"))
+        {
+            string txt = LinuxTelemetryHelper.ReadSharedTextSafe("/etc/ssh/sshd_config");
+            if (!string.IsNullOrEmpty(txt)) mainSshConfig = txt;
+        }
+        if (sshDropIns.Count > 0 || mainSshConfig is not null)
+        {
+            var (sshHardened, sshStatus) = LinuxTelemetryHelper.EvaluateSshdConfigSources(sshDropIns, mainSshConfig);
+            checks.Add(new LinuxSecurityCheckItem("SSH Config Policy", sshStatus, sshHardened));
+        }
 
-        bool aslrOn = File.Exists("/proc/sys/kernel/randomize_va_space") && File.ReadAllText("/proc/sys/kernel/randomize_va_space").Trim() == "2";
+        string rawAslr = LinuxTelemetryHelper.ReadSharedTextSafe("/proc/sys/kernel/randomize_va_space").Trim();
+        bool aslrOn = rawAslr == "2";
         checks.Add(new LinuxSecurityCheckItem("Kernel ASLR", aslrOn ? "Full (2)" : "Partial / Off", aslrOn));
 
         if (File.Exists("/proc/sys/kernel/kptr_restrict"))
         {
-            var (kptrOk, kptrStatus) = LinuxTelemetryHelper.EvaluateKernelKptrRestrict(File.ReadAllText("/proc/sys/kernel/kptr_restrict"));
+            var (kptrOk, kptrStatus) = LinuxTelemetryHelper.EvaluateKernelKptrRestrict(LinuxTelemetryHelper.ReadSharedTextSafe("/proc/sys/kernel/kptr_restrict"));
             checks.Add(new LinuxSecurityCheckItem("Kernel Pointer Hide (kptr_restrict)", kptrStatus, kptrOk));
         }
 
         if (File.Exists("/proc/sys/kernel/yama/ptrace_scope"))
         {
-            var (ptraceOk, ptraceStatus) = LinuxTelemetryHelper.EvaluateKernelPtraceScope(File.ReadAllText("/proc/sys/kernel/yama/ptrace_scope"));
+            var (ptraceOk, ptraceStatus) = LinuxTelemetryHelper.EvaluateKernelPtraceScope(LinuxTelemetryHelper.ReadSharedTextSafe("/proc/sys/kernel/yama/ptrace_scope"));
             checks.Add(new LinuxSecurityCheckItem("Yama Ptrace Scope", ptraceStatus, ptraceOk));
         }
 
         if (File.Exists("/proc/sys/kernel/dmesg_restrict"))
         {
-            var (dmesgOk, dmesgStatus) = LinuxTelemetryHelper.EvaluateKernelDmesgRestrict(File.ReadAllText("/proc/sys/kernel/dmesg_restrict"));
+            var (dmesgOk, dmesgStatus) = LinuxTelemetryHelper.EvaluateKernelDmesgRestrict(LinuxTelemetryHelper.ReadSharedTextSafe("/proc/sys/kernel/dmesg_restrict"));
             checks.Add(new LinuxSecurityCheckItem("Kernel dmesg Restrict", dmesgStatus, dmesgOk));
         }
 
         if (File.Exists("/proc/sys/kernel/unprivileged_bpf_disabled"))
         {
-            var (bpfOk, bpfStatus) = LinuxTelemetryHelper.EvaluateKernelUnprivilegedBpf(File.ReadAllText("/proc/sys/kernel/unprivileged_bpf_disabled"));
+            var (bpfOk, bpfStatus) = LinuxTelemetryHelper.EvaluateKernelUnprivilegedBpf(LinuxTelemetryHelper.ReadSharedTextSafe("/proc/sys/kernel/unprivileged_bpf_disabled"));
             checks.Add(new LinuxSecurityCheckItem("Unprivileged eBPF Guard", bpfStatus, bpfOk));
         }
 
+        if (File.Exists("/proc/sys/fs/suid_dumpable"))
+        {
+            var (suidOk, suidStatus) = LinuxTelemetryHelper.EvaluateKernelSuidDumpable(LinuxTelemetryHelper.ReadSharedTextSafe("/proc/sys/fs/suid_dumpable"));
+            checks.Add(new LinuxSecurityCheckItem("SUID Core Dump Guard (suid_dumpable)", suidStatus, suidOk));
+        }
+
+        var sudoSnippets = new List<string>();
+        if (File.Exists("/etc/sudoers"))
+        {
+            string txt = LinuxTelemetryHelper.ReadSharedTextSafe("/etc/sudoers");
+            if (!string.IsNullOrEmpty(txt)) sudoSnippets.Add(txt);
+        }
         if (Directory.Exists("/etc/sudoers.d"))
         {
             try
             {
-                var sudoText = string.Join(
-                    "\n",
-                    Directory.EnumerateFiles("/etc/sudoers.d").Select(f =>
-                    {
-                        try { return File.ReadAllText(f); }
-                        catch { return string.Empty; }
-                    }));
-                var (sudoOk, sudoStatus) = LinuxTelemetryHelper.EvaluateSudoNopasswdRules(sudoText);
-                checks.Add(new LinuxSecurityCheckItem("Sudoers NOPASSWD Policy", sudoStatus, sudoOk));
+                foreach (string f in Directory.EnumerateFiles("/etc/sudoers.d").OrderBy(p => p, StringComparer.Ordinal))
+                {
+                    string txt = LinuxTelemetryHelper.ReadSharedTextSafe(f);
+                    if (!string.IsNullOrEmpty(txt)) sudoSnippets.Add(txt);
+                }
             }
             catch { }
+        }
+        if (sudoSnippets.Count > 0)
+        {
+            var (sudoOk, sudoStatus) = LinuxTelemetryHelper.EvaluateSudoNopasswdRules(string.Join("\n", sudoSnippets));
+            checks.Add(new LinuxSecurityCheckItem("Sudoers NOPASSWD Policy", sudoStatus, sudoOk));
         }
 
         if (File.Exists("/etc/ld.so.preload"))
@@ -363,8 +395,8 @@ public sealed class LinuxSystemService : ILinuxSystemService
         var persistenceSnippets = new List<string>();
         if (File.Exists("/etc/crontab"))
         {
-            try { persistenceSnippets.Add(File.ReadAllText("/etc/crontab")); }
-            catch { }
+            string cronTxt = LinuxTelemetryHelper.ReadSharedTextSafe("/etc/crontab");
+            if (!string.IsNullOrEmpty(cronTxt)) persistenceSnippets.Add(cronTxt);
         }
         if (Directory.Exists("/etc/cron.d"))
         {
@@ -372,8 +404,8 @@ public sealed class LinuxSystemService : ILinuxSystemService
             {
                 foreach (string cronFile in Directory.EnumerateFiles("/etc/cron.d"))
                 {
-                    try { persistenceSnippets.Add(File.ReadAllText(cronFile)); }
-                    catch { }
+                    string cronTxt = LinuxTelemetryHelper.ReadSharedTextSafe(cronFile);
+                    if (!string.IsNullOrEmpty(cronTxt)) persistenceSnippets.Add(cronTxt);
                 }
             }
             catch { }
@@ -387,8 +419,16 @@ public sealed class LinuxSystemService : ILinuxSystemService
             {
                 foreach (string unitFile in Directory.EnumerateFiles(userSystemdDir, "*.service"))
                 {
-                    try { persistenceSnippets.Add(File.ReadAllText(unitFile)); }
-                    catch { }
+                    if (LinuxTelemetryHelper.HasSymlinkOrReparseInPath(unitFile))
+                    {
+                        continue;
+                    }
+
+                    string unitText = LinuxTelemetryHelper.ReadSharedTextSafe(unitFile);
+                    if (!string.IsNullOrEmpty(unitText))
+                    {
+                        persistenceSnippets.Add(unitText);
+                    }
                 }
             }
             catch { }
@@ -407,29 +447,17 @@ public sealed class LinuxSystemService : ILinuxSystemService
         string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         string desktop = Path.Combine(home, "Desktop");
         string outDir = Directory.Exists(desktop) ? desktop : home;
-        string path = Path.Combine(outDir, $"PCMan_Linux_Audit_{DateTime.Now:yyyyMMdd_HHmmss}.md");
+        string path = Path.GetFullPath(Path.Combine(outDir, $"PCMan_Linux_Audit_{DateTime.Now:yyyyMMdd_HHmmss}.md"));
 
-        var sb = new StringBuilder();
-        sb.AppendLine("# PCMan Cryo Pro (Linux) — System Audit Report");
-        sb.AppendLine($"- **Generated**: {DateTime.Now:yyyy-MM-dd HH:mm:ss}");
-        sb.AppendLine($"- **Distro**: {snap.DistroName} (`{snap.KernelVersion}`)");
-        sb.AppendLine($"- **CPU**: {snap.CpuName} (`{snap.CpuLoadPercent}%`, `{snap.CpuTempCelsius}°C`, `{snap.CpuClockMhz} MHz`, Fan `{snap.CpuFanRpm} RPM`)");
-        sb.AppendLine($"- **GPU**: {snap.GpuName} (`{snap.GpuLoadPercent}%`, VRAM `{snap.GpuVramUsedMb}/{snap.GpuVramTotalMb} MB`)");
-        sb.AppendLine($"- **RAM**: `{snap.RamUsedGb}/{snap.RamTotalGb} GB` (`{snap.RamLoadPercent}%`)");
-        sb.AppendLine($"- **Battery**: {snap.BatterySummary} | **Health Score**: `{snap.HealthScore}/100`");
-        sb.AppendLine();
+        if (LinuxTelemetryHelper.HasSymlinkOrReparseInPath(path))
+        {
+            throw new UnauthorizedAccessException(
+                LinuxTelemetryHelper.SanitizeLinuxLogs($"Refused symlink/reparse audit export path: {path}", maxLines: 1));
+        }
+
         var secChecks = RunLinuxSecurityAudit();
-        var (_, secSummary) = LinuxTelemetryHelper.ComputeLinuxSecuritySummary(secChecks);
-        sb.AppendLine("## Security Audit");
-        sb.AppendLine($"- **{secSummary}**");
-        foreach (var c in secChecks) sb.AppendLine($"- **{c.Name}**: {c.Status}");
-        sb.AppendLine();
-        sb.AppendLine("## Recent System Errors");
-        sb.AppendLine("```text");
-        sb.AppendLine(ScanLinuxErrorLogs());
-        sb.AppendLine("```");
-
-        await File.WriteAllTextAsync(path, sb.ToString(), Encoding.UTF8);
+        string markdown = LinuxTelemetryHelper.BuildLinuxAuditMarkdown(snap, secChecks, ScanLinuxErrorLogs());
+        await LinuxTelemetryHelper.WriteAtomicUtf8TextAsync(path, markdown);
         return path;
     }
 
@@ -438,15 +466,17 @@ public sealed class LinuxSystemService : ILinuxSystemService
         try
         {
             string path = GetSettingsPath();
-            if (File.Exists(path))
+            if (File.Exists(path) && !LinuxTelemetryHelper.HasSymlinkOrReparseInPath(path))
             {
-                var loaded = System.Text.Json.JsonSerializer.Deserialize<LinuxSettings>(File.ReadAllText(path));
+                string json = LinuxTelemetryHelper.ReadSafeTextFile(path, maxBytes: 1024 * 1024);
+                var loaded = System.Text.Json.JsonSerializer.Deserialize<LinuxSettings>(json);
                 if (loaded is not null)
                 {
                     return loaded with
                     {
                         CpuCapPercent = Math.Clamp(loaded.CpuCapPercent, 50, 100),
-                        AutoCoolTempC = Math.Clamp(loaded.AutoCoolTempC, 65, 95)
+                        AutoCoolTempC = Math.Clamp(loaded.AutoCoolTempC, 65, 95),
+                        ThemeAccentHex = LinuxTelemetryHelper.SanitizeAccentHex(loaded.ThemeAccentHex)
                     };
                 }
             }
@@ -459,9 +489,23 @@ public sealed class LinuxSystemService : ILinuxSystemService
     {
         try
         {
-            string path = GetSettingsPath();
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(settings, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+            string path = Path.GetFullPath(GetSettingsPath());
+            if (LinuxTelemetryHelper.HasSymlinkOrReparseInPath(path))
+            {
+                return;
+            }
+            var safe = settings with
+            {
+                CpuCapPercent = Math.Clamp(settings.CpuCapPercent, 50, 100),
+                AutoCoolTempC = Math.Clamp(settings.AutoCoolTempC, 65, 95),
+                ThemeAccentHex = LinuxTelemetryHelper.SanitizeAccentHex(settings.ThemeAccentHex)
+            };
+            var jsonOpts = new System.Text.Json.JsonSerializerOptions
+            {
+                WriteIndented = true,
+                Encoder = System.Text.Encodings.Web.JavaScriptEncoder.Create(System.Text.Unicode.UnicodeRanges.All)
+            };
+            LinuxTelemetryHelper.WriteAtomicUtf8Text(path, System.Text.Json.JsonSerializer.Serialize(safe, jsonOpts));
         }
         catch { }
     }
@@ -478,9 +522,10 @@ public sealed class LinuxSystemService : ILinuxSystemService
     {
         try
         {
-            if (File.Exists("/etc/os-release"))
+            var lines = LinuxTelemetryHelper.ReadSharedLinesSafe("/etc/os-release");
+            if (lines.Count > 0)
             {
-                return LinuxTelemetryHelper.ParseOsReleasePrettyName(File.ReadLines("/etc/os-release"));
+                return LinuxTelemetryHelper.ParseOsReleasePrettyName(lines);
             }
         }
         catch { }
@@ -496,9 +541,10 @@ public sealed class LinuxSystemService : ILinuxSystemService
     {
         try
         {
-            if (File.Exists("/proc/cpuinfo"))
+            var lines = LinuxTelemetryHelper.ReadSharedLinesSafe("/proc/cpuinfo");
+            if (lines.Count > 0)
             {
-                return LinuxTelemetryHelper.ParseCpuModelName(File.ReadLines("/proc/cpuinfo"));
+                return LinuxTelemetryHelper.ParseCpuModelName(lines);
             }
         }
         catch { }
@@ -644,14 +690,43 @@ public sealed class LinuxSystemService : ILinuxSystemService
             {
                 foreach (string bat in Directory.EnumerateDirectories("/sys/class/power_supply", "BAT*"))
                 {
-                    string cap = File.Exists(Path.Combine(bat, "capacity")) ? File.ReadAllText(Path.Combine(bat, "capacity")).Trim() : "?";
-                    string st = File.Exists(Path.Combine(bat, "status")) ? File.ReadAllText(Path.Combine(bat, "status")).Trim() : "Unknown";
+                    string capRaw = LinuxTelemetryHelper.ReadSharedTextSafe(Path.Combine(bat, "capacity")).Trim();
+                    string stRaw = LinuxTelemetryHelper.ReadSharedTextSafe(Path.Combine(bat, "status")).Trim();
+                    string cap = string.IsNullOrEmpty(capRaw) ? "?" : capRaw;
+                    string st = string.IsNullOrEmpty(stRaw) ? "Unknown" : stRaw;
                     return $"{cap}% ({st})";
                 }
             }
         }
         catch { }
         return "AC / Desktop";
+    }
+
+    private static bool TryRunCommandArgs(string exe, out string stdout, params string[] args)
+    {
+        stdout = string.Empty;
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = exe,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            foreach (string arg in args)
+            {
+                psi.ArgumentList.Add(arg);
+            }
+
+            using var p = new Process { StartInfo = psi };
+            p.Start();
+            stdout = p.StandardOutput.ReadToEnd();
+            p.WaitForExit(3000);
+            return p.ExitCode == 0;
+        }
+        catch { return false; }
     }
 
     private static bool TryRunCommand(string exe, string args, out string stdout)
@@ -681,23 +756,23 @@ public sealed class LinuxSystemService : ILinuxSystemService
 
     private static async Task<bool> RunPrivilegedShellAsync(string shellScript)
     {
-        string escaped = shellScript.Replace("\"", "\\\"");
         bool isRoot = CheckIsRoot();
-        string exe = isRoot ? "/bin/sh" : "pkexec";
-        string args = isRoot ? $"-c \"{escaped}\"" : $"/bin/sh -c \"{escaped}\"";
+        var psi = new ProcessStartInfo
+        {
+            FileName = isRoot ? "/bin/sh" : "pkexec",
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+        if (!isRoot)
+        {
+            psi.ArgumentList.Add("/bin/sh");
+        }
+        psi.ArgumentList.Add("-c");
+        psi.ArgumentList.Add(shellScript);
 
         try
         {
-            using var p = new Process
-            {
-                StartInfo = new ProcessStartInfo
-                {
-                    FileName = exe,
-                    Arguments = args,
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                }
-            };
+            using var p = new Process { StartInfo = psi };
             p.Start();
             await p.WaitForExitAsync();
             return p.ExitCode == 0;

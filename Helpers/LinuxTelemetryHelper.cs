@@ -2,6 +2,7 @@ using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.Sockets;
+using System.Text;
 using System.Text.RegularExpressions;
 using PCMan.Linux.Models;
 
@@ -22,31 +23,37 @@ public static partial class LinuxTelemetryHelper
     [GeneratedRegex("\"installdir\"\\s+\"([^\"]+)\"", RegexOptions.IgnoreCase)]
     private static partial Regex SteamInstallDirRegex();
 
-    [GeneratedRegex(@"(/home/)(?!(?:<USER>|linuxbrew|\[REDACTED-USER\])(?:/|$))([^/\r\n\s""';<>]+)")]
+    [GeneratedRegex(@"(/home/)(?!(?:<USER>|linuxbrew|\[REDACTED-USER\])(?:/|$|[\]}""',;)\s]))([^/\r\n\s""';<>\]\}),]+)")]
     private static partial Regex LinuxHomePathRegex();
 
-    [GeneratedRegex(@"([A-Za-z]:[\\/]+Users[\\/]+)(?!(?:Public|Default(?:\s+User)?|All Users|<USER>|\[REDACTED-USER\])(?:[\\/]|$))([^\\/:*?""<>|\r\n\s';]+)", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"([A-Za-z]:[\\/]+Users[\\/]+)(?!(?:Public|Default(?:\s+User)?|All Users|<USER>|\[REDACTED-USER\])(?:[\\/\]}""',;)\s]|$))([^\\/:*?""<>|\r\n';\]\}),]+)", RegexOptions.IgnoreCase)]
     private static partial Regex WindowsUserPathRegex();
 
-    [GeneratedRegex(@"--api-key(?:\s+|=)(\S+)", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"--api-key(?:\s+|=)(?!\[REDACTED\b)([^\s&,;""'\}\])]+)", RegexOptions.IgnoreCase)]
     private static partial Regex ApiKeyFlagRegex();
 
-    [GeneratedRegex(@"(?i)(\b(?:proxy-authorization|authorization|x-goog-api-key|x-api-key|api-key)[""']?\s*:\s*[""']?(?:(?:bearer|basic|token)\s+)?|\bbearer\s+|\b(?:basic|token)\s+(?=(?-i:[A-Za-z0-9._\-~+/=]*(?:[\d_\-~+/=]|[a-z][A-Z]|[A-Z]{2,}[a-z0-9])|[A-Za-z0-9]{12,})))(?!(?:bearer|basic|token)\s+\[REDACTED\b)(?!\[REDACTED\b)([^\s,;""']+)")]
+    [GeneratedRegex(@"(?i)(\b(?:proxy-authorization|authorization)[""']?\s*:\s*[""']?(?:(?:bearer|basic|token|apikey|api-key)\s+)?|(?<!-)\b(?:x-auth-token|x-csrf-token|x-xsrf-token|x-goog-api-key|x-api-key|api-key)[""']?\s*:\s*[""']?(?:(?:bearer|basic|token|apikey|api-key)\s+)?|(?<!-)\bbearer\s+|(?<=-)\bbearer\s+(?=(?-i:[A-Za-z0-9._\-~+/=]*(?:[\d_~+/=]|[a-z][A-Z]|[A-Z]{2,}[a-z0-9])|[A-Za-z0-9]{12,}))|(?<!-)\b(?:basic|token|apikey|api-key)\s+(?=(?-i:[A-Za-z0-9._\-~+/=]*(?:[\d_~+/=]|[a-z][A-Z]|[A-Z]{2,}[a-z0-9])|[A-Za-z0-9]{12,})))(?!(?:bearer|basic|token|apikey|api-key)\s+\[REDACTED\b)(?!\[REDACTED\b)([^\s&,;""'\}\])]+)")]
     private static partial Regex BearerTokenRegex();
 
-    [GeneratedRegex(@"(?i)((?:--|\b)(?:api[_-]?key|password|passwd|pwd|client[_-]?secret|secret[_-]?key|secret|x-goog-api-key|auth[_-]?token|access[_-]?token|refresh[_-]?token|token)[""']?\s*[:=]\s*[""']?)(?!\[REDACTED\b)([^\s,;""']+)")]
+    [GeneratedRegex(@"(?i)((?:^|(?<=[\s(\[{,;""'=]))--?(?:api[_-]?key|password|passwd|pwd|client[_-]?secret|secret[_-]?key|private[_-]?key|secret|x-goog-api-key|x-auth-token|x-csrf-token|x?[_-]?csrftoken|x?[_-]?xsrf[_-]?token|auth[_-]?token|access[_-]?token|refresh[_-]?token|session[_-]?token|id[_-]?token|csrf[_-]?token|proxy[_-]?pass(?:word)?|smtp[_-]?pass(?:word)?|db[_-]?password|token|auth)\s*(?:=|\s+)\s*[""']?|(?<![A-Za-z0-9_-])(?:api[_-]?key|password|passwd|pwd|client[_-]?secret|secret[_-]?key|private[_-]?key|secret|x-goog-api-key|x-auth-token|x-csrf-token|x?[_-]?csrftoken|x?[_-]?xsrf[_-]?token|auth[_-]?token|access[_-]?token|refresh[_-]?token|session[_-]?token|id[_-]?token|csrf[_-]?token|proxy[_-]?pass(?:word)?|smtp[_-]?pass(?:word)?|db[_-]?password|token|auth)[""']?\s*[:=]\s*[""']?|(?<=-)(?<!\bnon-)\b(?:api[_-]?key|password|passwd|pwd|client[_-]?secret|secret[_-]?key|private[_-]?key|secret|x-goog-api-key|x-auth-token|x-csrf-token|x?[_-]?csrftoken|x?[_-]?xsrf[_-]?token|auth[_-]?token|access[_-]?token|refresh[_-]?token|session[_-]?token|id[_-]?token|csrf[_-]?token|proxy[_-]?pass(?:word)?|smtp[_-]?pass(?:word)?|db[_-]?password|token|auth)[""']?\s*[:=]\s*[""']?(?=(?-i:[^\s&,;""'\}\])]*(?:[\d_~+/=]|[a-z][A-Z]|[A-Z]{2,}[a-z0-9])|[A-Za-z0-9]{12,})))(?!(?:bearer|basic|token|apikey|api-key)\s+\[REDACTED\b)(?!\[REDACTED\b)([^\s&,;""'\}\])]+)")]
     private static partial Regex KeyValueSecretRegex();
 
-    [GeneratedRegex(@"\b(?:sk-(?:ant-|proj-|live-|test-)?[A-Za-z0-9_-]{12,}|gsk_[A-Za-z0-9_-]{12,}|pplx-[A-Za-z0-9_-]{12,}|nvapi-[A-Za-z0-9_-]{12,}|hf_[A-Za-z0-9_-]{12,}|csk-[A-Za-z0-9_-]{12,}|AQ\.[A-Za-z0-9_-]{12,}|SG\.[A-Za-z0-9._-]{12,}|gh[pousr]_[A-Za-z0-9_-]{12,}|github_pat_[A-Za-z0-9_]{12,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16})\b")]
+    [GeneratedRegex(@"^#(?:[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$")]
+    private static partial Regex HexAccentRegex();
+
+    [GeneratedRegex(@"\b(?:sk-(?:ant-|proj-|live-|test-)?[A-Za-z0-9_-]{12,}|gsk_[A-Za-z0-9_-]{12,}|pplx-[A-Za-z0-9_-]{12,}|nvapi-[A-Za-z0-9_-]{12,}|hf_[A-Za-z0-9_-]{12,}|csk-[A-Za-z0-9_-]{12,}|AQ\.[A-Za-z0-9_-]{12,}|SG\.(?:[A-Za-z0-9_-]{12,}(?:\.[A-Za-z0-9_-]+)?|[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,})|gh[pousr]_[A-Za-z0-9_-]{12,}|github_pat_[A-Za-z0-9_]{12,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16})\b")]
     private static partial Regex ProviderApiTokenRegex();
 
     [GeneratedRegex(@"([A-Za-z0-9+.-]+://)([^@\s/]+)@")]
     private static partial Regex UrlUserInfoRegex();
 
+    [GeneratedRegex(@"(?i)(nonnumeric port:\s*'?)((?!\[REDACTED\b)[^/'""@\s]+@)")]
+    private static partial Regex NonnumericPortUserinfoRegex();
+
     [GeneratedRegex(@"(?:(?:curl|wget)\b[^\r\n|]*\|\s*(?:/usr/bin/|/bin/)?(?:ba?sh|dash|zsh|python3?|perl|php|ruby)\b|\beval\s+[""']?\$\(\s*(?:curl|wget)\b)", RegexOptions.IgnoreCase)]
     private static partial Regex CronPipeToShellRegex();
 
-    [GeneratedRegex(@"(?:/dev/(?:tcp|udp)/[^\s]+|\b(?:nc|ncat|netcat)\b[^\r\n]*(?:\s-e\s|\s-c\s))", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"(?:/dev/(?:tcp|udp)/[^\s]+|\b(?:nc|ncat|netcat)\b[^\r\n]*(?:\s-e\s|\s-c\s)|\bsocat\b[^\r\n]*(?:exec:|system:)|\bmkfifo\s+/(?:tmp|dev/shm|var/tmp)/[^\r\n]+\b(?:nc|ncat|netcat|sh|bash)\b)", RegexOptions.IgnoreCase)]
     private static partial Regex CronReverseShellRegex();
 
     [GeneratedRegex(@"\bbase64\s+(?:-d|--decode)\b", RegexOptions.IgnoreCase)]
@@ -55,7 +62,7 @@ public static partial class LinuxTelemetryHelper
     [GeneratedRegex(@"(?:^|[\s;|&""'=])(?:/tmp/|/dev/shm/|/var/tmp/)[A-Za-z0-9._-]+", RegexOptions.IgnoreCase)]
     private static partial Regex CronVolatilePathRegex();
 
-    [GeneratedRegex(@"\bpython3?\b[^\r\n]*(?:\s-c\s+)[^\r\n]*(?:socket|urllib|requests|pty\.spawn|exec\s*\()", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"\bpython3?\b[^\r\n]*(?:\s-c\s+)[^\r\n]*(?:socket|urllib|requests|pty\.spawn|subprocess|os\.(?:system|dup2)|exec\s*\()", RegexOptions.IgnoreCase)]
     private static partial Regex CronPythonOneLinerRegex();
 
     [GeneratedRegex(@"(?:\bLD_(?:PRELOAD|LIBRARY_PATH)=|/etc/ld\.so\.preload)", RegexOptions.IgnoreCase)]
@@ -64,19 +71,19 @@ public static partial class LinuxTelemetryHelper
     [GeneratedRegex(@"(?:\bPROMPT_COMMAND=|authorized_keys[^\r\n]*\bcommand=)", RegexOptions.IgnoreCase)]
     private static partial Regex ShellHookPersistenceRegex();
 
-    [GeneratedRegex(@"(?:\bufw\s+disable\b|\bsystemctl\s+(?:disable|stop)\s+(?:firewalld|ufw|apparmor|auditd)\b|\bsetenforce\s+0\b|\biptables\s+-F\b|\bsysctl\s+-w\s+kernel\.(?:kptr_restrict|dmesg_restrict|yama\.ptrace_scope)\s*=\s*0\b|\brm\s+-rf\s+/var/log/audit\b|>\s*/var/log/(?:auth\.log|secure|wtmp|btmp|syslog)\b|\binsmod\s+(?:/tmp/|/dev/shm/))", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"(?:\bufw\s+disable\b|\bsystemctl\s+(?:disable|stop|mask)\s+(?:firewalld|ufw|apparmor|auditd)\b|\bsetenforce\s+0\b|\biptables\s+(?:-F|--flush|-P\s+(?:INPUT|OUTPUT|FORWARD)\s+ACCEPT)\b|\bnft\s+flush\s+ruleset\b|\bsysctl\s+-w\s+kernel\.(?:kptr_restrict|dmesg_restrict|yama\.ptrace_scope|randomize_va_space)\s*=\s*0\b|\becho\s+0\s*>\s*/proc/sys/kernel/randomize_va_space\b|\brm\s+-rf\s+/var/log/audit\b|>\s*/var/log/(?:auth\.log|secure|wtmp|btmp|syslog)\b|\binsmod\s+(?:/tmp/|/dev/shm/))", RegexOptions.IgnoreCase)]
     private static partial Regex KernelOrFirewallTamperRegex();
 
-    [GeneratedRegex(@"(?:\btee\s+-a\s+/etc/sudoers(?:\.d/[^\s]+)?\b|>>\s*/etc/sudoers(?:\.d/[^\s]+)?\b|\bNOPASSWD:\s*ALL\b|>>\s*[^\r\n]*/\.ssh/authorized_keys\b|\bchmod\s+(?:4755|\+s)\s+/)", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"(?:\btee\s+-a\s+/etc/sudoers(?:\.d/[^\s]+)?\b|>>\s*/etc/sudoers(?:\.d/[^\s]+)?\b|\bNOPASSWD:\s*ALL\b|>>\s*[^\r\n]*/\.ssh/authorized_keys\b|\bchmod\s+(?:4755|\+s)\s+/|\busermod\s+-aG\s+(?:sudo|wheel|root)\b|\bgpasswd\s+-a\s+\S+\s+(?:sudo|wheel|root)\b|\bpasswd\s+-d\s+root\b|\|\s*(?:/usr/sbin/)?chpasswd\b|\buseradd\b[^\r\n]*(?:-o\s+-u\s*0|-u\s*0\s+-o)\b)", RegexOptions.IgnoreCase)]
     private static partial Regex SshKeyOrSudoBackdoorRegex();
 
-    [GeneratedRegex(@"\[([0-9A-Fa-f:.]{2,45})\]")]
+    [GeneratedRegex(@"\[([0-9A-Fa-f:.]{2,45})(?:%[A-Za-z0-9_.-]+)?\]")]
     private static partial Regex BracketedIpv6Regex();
 
-    [GeneratedRegex(@"(?<![A-Za-z0-9:.])((?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f:.]{0,15})(?![A-Za-z0-9:.])")]
+    [GeneratedRegex(@"(?<![A-Za-z0-9:.])((?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f:.]{0,15})(?:%[A-Za-z0-9_.-]+)?(?![A-Za-z0-9:.%])")]
     private static partial Regex BareIpv6Regex();
 
-    [GeneratedRegex(@"(?<![A-Za-z0-9._-])\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b(?![A-Za-z0-9._-])")]
+    [GeneratedRegex(@"(?<!\d)(?<!\d\.)(\d{1,3}(?:\.\d{1,3}){3})(?!\d|\.\d)")]
     private static partial Regex Ipv4Regex();
 
     [GeneratedRegex(@"(?:^|[\s(\[,;])(?:v|ver|version|build|kernel|bios|driver|release)\s*[:=#-]?\s*$", RegexOptions.IgnoreCase)]
@@ -269,11 +276,15 @@ public static partial class LinuxTelemetryHelper
             }
         }
 
-        if (totalKb <= 0)
+        if (!double.IsFinite(totalKb) || totalKb <= 0)
         {
             return (0, 0, 0);
         }
 
+        if (!double.IsFinite(availKb))
+        {
+            availKb = 0;
+        }
         double clampedAvail = Math.Clamp(availKb, 0, totalKb);
         double totalGb = Math.Round(totalKb / (1024.0 * 1024.0), 1);
         double usedGb = Math.Round((totalKb - clampedAvail) / (1024.0 * 1024.0), 1);
@@ -295,10 +306,15 @@ public static partial class LinuxTelemetryHelper
             return null;
         }
 
-        double.TryParse(cols[1].Trim(), NumberStyles.Any, CultureInfo.InvariantCulture, out double load);
-        double.TryParse(cols[2].Trim(), NumberStyles.Any, CultureInfo.InvariantCulture, out double temp);
-        double.TryParse(cols[3].Trim(), NumberStyles.Any, CultureInfo.InvariantCulture, out double vUsed);
-        double.TryParse(cols[4].Trim(), NumberStyles.Any, CultureInfo.InvariantCulture, out double vTotal);
+        static double ParseFiniteNonNeg(string s)
+            => double.TryParse(s.Trim(), NumberStyles.Any, CultureInfo.InvariantCulture, out double v) && double.IsFinite(v)
+                ? Math.Max(0, v)
+                : 0;
+
+        double load = ParseFiniteNonNeg(cols[1]);
+        double temp = ParseFiniteNonNeg(cols[2]);
+        double vUsed = ParseFiniteNonNeg(cols[3]);
+        double vTotal = ParseFiniteNonNeg(cols[4]);
         return (cols[0].Trim(), load, temp, vUsed, vTotal);
     }
 
@@ -390,6 +406,7 @@ public static partial class LinuxTelemetryHelper
         joined = LinuxHomePathRegex().Replace(joined, "$1<USER>");
         joined = WindowsUserPathRegex().Replace(joined, "$1<USER>");
         joined = UrlUserInfoRegex().Replace(joined, "$1[REDACTED]@");
+        joined = NonnumericPortUserinfoRegex().Replace(joined, "$1[REDACTED]@");
         joined = ApiKeyFlagRegex().Replace(joined, "--api-key [REDACTED]");
         joined = BearerTokenRegex().Replace(joined, "$1[REDACTED]");
         joined = KeyValueSecretRegex().Replace(joined, "$1[REDACTED]");
@@ -406,7 +423,12 @@ public static partial class LinuxTelemetryHelper
         });
         joined = Ipv4Regex().Replace(joined, m =>
         {
-            if (IsPrivateOrLoopbackIpv4(m.Value))
+            string ipTok = m.Groups[1].Value;
+            if (!IPAddress.TryParse(ipTok, out IPAddress? v4) || v4.AddressFamily != AddressFamily.InterNetwork)
+            {
+                return m.Value;
+            }
+            if (IsPrivateOrLoopbackIpv4(ipTok))
             {
                 return m.Value;
             }
@@ -474,6 +496,8 @@ public static partial class LinuxTelemetryHelper
         string? emptyPasswords = null;
         string? permitUserEnv = null;
         string? hostbasedAuth = null;
+        string? kbdInteractive = null;
+        string? challengeResp = null;
 
         foreach (string rawLine in sshdConfigText.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
         {
@@ -511,6 +535,14 @@ public static partial class LinuxTelemetryHelper
             {
                 hostbasedAuth = val;
             }
+            else if (key == "kbdinteractiveauthentication" && kbdInteractive is null)
+            {
+                kbdInteractive = val;
+            }
+            else if (key == "challengeresponseauthentication" && challengeResp is null)
+            {
+                challengeResp = val;
+            }
         }
 
         bool rootWeak = permitRoot == "yes";
@@ -518,7 +550,9 @@ public static partial class LinuxTelemetryHelper
         bool emptyWeak = emptyPasswords == "yes";
         bool envWeak = permitUserEnv == "yes";
         bool hostAuthWeak = hostbasedAuth == "yes";
-        if (rootWeak || passWeak || emptyWeak || envWeak || hostAuthWeak)
+        bool kbdWeak = kbdInteractive == "yes";
+        bool challWeak = challengeResp == "yes";
+        if (rootWeak || passWeak || emptyWeak || envWeak || hostAuthWeak || kbdWeak || challWeak)
         {
             var issues = new List<string>();
             if (rootWeak) issues.Add("PermitRootLogin yes");
@@ -526,10 +560,38 @@ public static partial class LinuxTelemetryHelper
             if (emptyWeak) issues.Add("PermitEmptyPasswords yes");
             if (envWeak) issues.Add("PermitUserEnvironment yes");
             if (hostAuthWeak) issues.Add("HostbasedAuthentication yes");
+            if (kbdWeak) issues.Add("KbdInteractiveAuthentication yes");
+            if (challWeak) issues.Add("ChallengeResponseAuthentication yes");
             return (false, "Weak: " + string.Join(", ", issues));
         }
 
         return (true, $"Hardened (Root={permitRoot ?? "default"}, PassAuth={passwordAuth ?? "default"})");
+    }
+
+    /// <summary>
+    /// Evaluates OpenSSH hardening across ordered drop-in overrides (/etc/ssh/sshd_config.d/*.conf)
+    /// followed by main /etc/ssh/sshd_config, honoring OpenSSH first-match-wins precedence.
+    /// </summary>
+    public static (bool Hardened, string Status) EvaluateSshdConfigSources(IEnumerable<string>? dropInConfigs, string? mainSshdConfig)
+    {
+        var parts = new List<string>();
+        if (dropInConfigs is not null)
+        {
+            foreach (string cfg in dropInConfigs)
+            {
+                if (!string.IsNullOrWhiteSpace(cfg))
+                {
+                    parts.Add(cfg);
+                }
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(mainSshdConfig))
+        {
+            parts.Add(mainSshdConfig);
+        }
+
+        return EvaluateSshdHardening(string.Join("\n", parts));
     }
 
     public static (bool Hardened, string Status) EvaluateKernelKptrRestrict(string? rawValue)
@@ -551,6 +613,27 @@ public static partial class LinuxTelemetryHelper
         => int.TryParse((rawValue ?? string.Empty).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int v) && v >= 1
             ? (true, $"Disabled for non-root ({v})")
             : (false, $"Allowed ({(string.IsNullOrWhiteSpace(rawValue) ? "unavailable" : rawValue.Trim())})");
+
+    public static (bool Hardened, string Status) EvaluateKernelSuidDumpable(string? rawValue)
+        => int.TryParse((rawValue ?? string.Empty).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int v) && v == 0
+            ? (true, "Disabled (0)")
+            : (false, $"Allowed ({(string.IsNullOrWhiteSpace(rawValue) ? "unavailable" : rawValue.Trim())})");
+
+    public static (bool Hardened, string Status) EvaluateKernelAslr(string? rawValue)
+        => int.TryParse((rawValue ?? string.Empty).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int v) && v >= 2
+            ? (true, $"Full ASLR ({v})")
+            : (false, $"Weak/Disabled ASLR ({(string.IsNullOrWhiteSpace(rawValue) ? "unavailable" : rawValue.Trim())})");
+
+    public static string SanitizeAccentHex(string? hex, string fallback = "#00E5FF")
+    {
+        if (string.IsNullOrWhiteSpace(hex))
+        {
+            return fallback;
+        }
+
+        string trimmed = hex.Trim();
+        return HexAccentRegex().IsMatch(trimmed) ? trimmed.ToUpperInvariant() : fallback;
+    }
 
     public static (bool Hardened, string Status) EvaluateSudoNopasswdRules(string? sudoersText)
     {
@@ -727,11 +810,14 @@ public static partial class LinuxTelemetryHelper
             return string.Empty;
         }
 
-        string safeValue = SanitizeLinuxLogs(value, maxLines: 0);
-        string trimmedStart = safeValue.TrimStart();
-        if (trimmedStart.Length > 0 && trimmedStart[0] is '=' or '+' or '-' or '@' or '\t' or '\r')
+        string safeValue = SanitizeLinuxLogs(value, maxLines: 0)
+            .Replace("\r\n", " ", StringComparison.Ordinal)
+            .Replace('\r', ' ')
+            .Replace('\n', ' ');
+        string trimmedStart = safeValue.TrimStart(' ', '\t');
+        if (safeValue.Length > 0 && (safeValue[0] == '\t' || (trimmedStart.Length > 0 && trimmedStart[0] is '=' or '+' or '-' or '@')))
         {
-            if (trimmedStart[0] is '+' or '-' &&
+            if (trimmedStart.Length > 0 && trimmedStart[0] is '+' or '-' &&
                 double.TryParse(trimmedStart, NumberStyles.Float, CultureInfo.InvariantCulture, out _))
             {
                 return safeValue;
@@ -745,11 +831,11 @@ public static partial class LinuxTelemetryHelper
 
     /// <summary>
     /// Reads dynamic virtual files (/proc, /sys) using FileShare.ReadWrite | FileShare.Delete
-    /// so kernel updates never raise spurious sharing-violation IOExceptions.
+    /// with a hard byte ceiling so kernel updates or oversized files never exhaust memory.
     /// </summary>
-    public static string ReadSharedTextSafe(string path)
+    public static string ReadSharedTextSafe(string path, int maxBytes = 1024 * 1024)
     {
-        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+        if (string.IsNullOrWhiteSpace(path) || maxBytes <= 0 || !File.Exists(path))
         {
             return string.Empty;
         }
@@ -763,8 +849,7 @@ public static partial class LinuxTelemetryHelper
                 FileShare.ReadWrite | FileShare.Delete,
                 bufferSize: 4096,
                 FileOptions.SequentialScan);
-            using var reader = new StreamReader(fs, leaveOpen: false);
-            return reader.ReadToEnd();
+            return ReadBoundedUtf8FromStream(fs, maxBytes, throwOnExceed: false);
         }
         catch
         {
@@ -772,14 +857,370 @@ public static partial class LinuxTelemetryHelper
         }
     }
 
-    public static IReadOnlyList<string> ReadSharedLinesSafe(string path)
+    public static IReadOnlyList<string> ReadSharedLinesSafe(string path, int maxBytes = 1024 * 1024)
     {
-        string text = ReadSharedTextSafe(path);
+        string text = ReadSharedTextSafe(path, maxBytes);
         if (string.IsNullOrEmpty(text))
         {
             return Array.Empty<string>();
         }
 
         return text.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None);
+    }
+
+    /// <summary>
+    /// Safely reads a UTF-8 text file after failing closed on symlink/reparse ancestors and enforcing a strict byte limit.
+    /// </summary>
+    public static string ReadSafeTextFile(string? path, int maxBytes = 1024 * 1024)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxBytes);
+        if (HasSymlinkOrReparseInPath(path))
+        {
+            throw new UnauthorizedAccessException(
+                SanitizeLinuxLogs($"Refused symlink/reparse or invalid file path: {path}", maxLines: 1));
+        }
+
+        string fullPath = Path.GetFullPath(path!);
+        using var fs = new FileStream(
+            fullPath,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.Read | FileShare.Delete,
+            bufferSize: 4096,
+            FileOptions.SequentialScan);
+        if (HasSymlinkOrReparseInPath(fullPath))
+        {
+            throw new UnauthorizedAccessException(
+                SanitizeLinuxLogs($"Refused symlink/reparse or invalid file path: {fullPath}", maxLines: 1));
+        }
+        if (fs.CanSeek && fs.Length > maxBytes)
+        {
+            throw new InvalidDataException($"File exceeds {maxBytes} byte safety cap.");
+        }
+        return ReadBoundedUtf8FromStream(fs, maxBytes, throwOnExceed: true);
+    }
+
+    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+
+    /// <summary>
+    /// Atomically writes UTF-8 text via a temporary sibling file after fail-closed symlink/reparse ancestor checks
+    /// and a pre-move TOCTOU validation.
+    /// </summary>
+    public static void WriteAtomicUtf8Text(string? targetPath, string content)
+    {
+        (string fullPath, string tmpPath) = PrepareAtomicWriteTempPath(targetPath);
+        try
+        {
+            File.WriteAllText(tmpPath, content, Utf8NoBom);
+            CommitAtomicTempFile(fullPath, tmpPath);
+            tmpPath = string.Empty;
+        }
+        finally
+        {
+            TryDeleteTempFile(tmpPath);
+        }
+    }
+
+    /// <summary>
+    /// Async variant of <see cref="WriteAtomicUtf8Text"/> sharing the same symlink/TOCTOU guards and cleanup.
+    /// </summary>
+    public static async Task WriteAtomicUtf8TextAsync(
+        string? targetPath,
+        string content,
+        CancellationToken cancellationToken = default)
+    {
+        (string fullPath, string tmpPath) = PrepareAtomicWriteTempPath(targetPath);
+        try
+        {
+            await File.WriteAllTextAsync(tmpPath, content, Utf8NoBom, cancellationToken).ConfigureAwait(false);
+            CommitAtomicTempFile(fullPath, tmpPath);
+            tmpPath = string.Empty;
+        }
+        finally
+        {
+            TryDeleteTempFile(tmpPath);
+        }
+    }
+
+    private static (string FullPath, string TmpPath) PrepareAtomicWriteTempPath(string? targetPath)
+    {
+        if (HasSymlinkOrReparseInPath(targetPath))
+        {
+            throw new UnauthorizedAccessException(
+                SanitizeLinuxLogs($"Refused symlink/reparse target path: {targetPath}", maxLines: 1));
+        }
+
+        string fullPath = Path.GetFullPath(targetPath!);
+        string? parentDir = Path.GetDirectoryName(fullPath);
+        if (!string.IsNullOrEmpty(parentDir))
+        {
+            Directory.CreateDirectory(parentDir);
+            if (HasSymlinkOrReparseInPath(fullPath))
+            {
+                throw new UnauthorizedAccessException(
+                    SanitizeLinuxLogs($"Refused symlink/reparse target path: {fullPath}", maxLines: 1));
+            }
+        }
+
+        string tmpPath = $"{fullPath}.{Guid.NewGuid():N}.tmp";
+        return (fullPath, tmpPath);
+    }
+
+    private static void CommitAtomicTempFile(string fullPath, string tmpPath)
+    {
+        if (HasSymlinkOrReparseInPath(fullPath))
+        {
+            throw new UnauthorizedAccessException(
+                SanitizeLinuxLogs($"Refused symlink/reparse target path: {fullPath}", maxLines: 1));
+        }
+
+        File.Move(tmpPath, fullPath, overwrite: true);
+    }
+
+    private static void TryDeleteTempFile(string tmpPath)
+    {
+        if (string.IsNullOrWhiteSpace(tmpPath))
+        {
+            return;
+        }
+
+        try
+        {
+            if (File.Exists(tmpPath))
+            {
+                File.Delete(tmpPath);
+            }
+        }
+        catch
+        {
+        }
+    }
+
+    private static string ReadBoundedUtf8FromStream(Stream stream, int maxBytes, bool throwOnExceed)
+    {
+        int initialCapacity = stream.CanSeek && stream.Length > 0 && stream.Length <= maxBytes
+            ? (int)stream.Length
+            : 4096;
+        using var ms = new MemoryStream(initialCapacity);
+        byte[] buffer = new byte[4096];
+        int total = 0;
+
+        while (true)
+        {
+            int remaining = (maxBytes - total) + 1;
+            int toRead = Math.Min(buffer.Length, remaining);
+            int read = stream.Read(buffer, 0, toRead);
+            if (read <= 0)
+            {
+                break;
+            }
+
+            if (total + read > maxBytes)
+            {
+                if (throwOnExceed)
+                {
+                    throw new InvalidDataException($"File exceeds maximum safe byte limit of {maxBytes} bytes.");
+                }
+
+                int keep = maxBytes - total;
+                if (keep > 0)
+                {
+                    ms.Write(buffer, 0, keep);
+                }
+                break;
+            }
+
+            ms.Write(buffer, 0, read);
+            total += read;
+        }
+
+        ms.Position = 0;
+        using var reader = new StreamReader(ms, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        return reader.ReadToEnd();
+    }
+
+    private static string SafeMdInline(string? value) =>
+        (value ?? string.Empty)
+            .Replace("\r", " ", StringComparison.Ordinal)
+            .Replace("\n", " ", StringComparison.Ordinal)
+            .Replace("`", "'", StringComparison.Ordinal)
+            .Trim();
+
+    /// <summary>
+    /// Formats a sanitized, Markdown-injection-safe Linux audit report with code-fence & IP/secret protection.
+    /// </summary>
+    public static string BuildLinuxAuditMarkdown(
+        LinuxSnapshot snap,
+        IEnumerable<LinuxSecurityCheckItem> secChecks,
+        string? errorLogs)
+    {
+        var inv = CultureInfo.InvariantCulture;
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine("# PCMan Cryo Pro (Linux) — System Audit Report");
+        sb.AppendLine($"- **Generated**: {DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", inv)}");
+        sb.AppendLine($"- **Distro**: {SafeMdInline(snap.DistroName)} (`{SafeMdInline(snap.KernelVersion)}`)");
+        sb.AppendLine($"- **CPU**: {SafeMdInline(snap.CpuName)} (`{snap.CpuLoadPercent.ToString("0.0", inv)}%`, `{snap.CpuTempCelsius.ToString("0.0", inv)}°C`, `{snap.CpuClockMhz.ToString("0", inv)} MHz`, Fan `{snap.CpuFanRpm.ToString("0", inv)} RPM`)");
+        sb.AppendLine($"- **GPU**: {SafeMdInline(snap.GpuName)} (`{snap.GpuLoadPercent.ToString("0.0", inv)}%`, VRAM `{snap.GpuVramUsedMb.ToString("0", inv)}/{snap.GpuVramTotalMb.ToString("0", inv)} MB`)");
+        sb.AppendLine($"- **RAM**: `{snap.RamUsedGb.ToString("0.00", inv)}/{snap.RamTotalGb.ToString("0.00", inv)} GB` (`{snap.RamLoadPercent.ToString("0.0", inv)}%`)");
+        sb.AppendLine($"- **Battery**: {SafeMdInline(snap.BatterySummary)} | **Health Score**: `{snap.HealthScore}/100`");
+        sb.AppendLine();
+        var checkList = secChecks as IReadOnlyList<LinuxSecurityCheckItem> ?? secChecks.ToList();
+        var (_, secSummary) = ComputeLinuxSecuritySummary(checkList);
+        sb.AppendLine("## Security Audit");
+        sb.AppendLine($"- **{SafeMdInline(secSummary)}**");
+        foreach (var c in checkList)
+        {
+            sb.AppendLine($"- **{SafeMdInline(c.Name)}**: {SafeMdInline(c.Status)}");
+        }
+        sb.AppendLine();
+        sb.AppendLine("## Recent System Errors");
+        sb.AppendLine("```text");
+        string safeErrors = SanitizeLinuxLogs(errorLogs ?? string.Empty, maxLines: 25)
+            .Replace("```", "'''", StringComparison.Ordinal);
+        sb.AppendLine(safeErrors);
+        sb.AppendLine("```");
+
+        return SanitizeLinuxLogs(sb.ToString(), maxLines: 0);
+    }
+
+    /// <summary>
+    /// Returns true if the path is invalid/blank, contains control characters, or if the target file or
+    /// any existing ancestor directory is a symbolic link or NTFS reparse point (fail-closed).
+    /// </summary>
+    public static bool HasSymlinkOrReparseInPath(string? fullPath)
+    {
+        if (string.IsNullOrWhiteSpace(fullPath) || fullPath.Any(char.IsControl))
+            return true;
+
+        try
+        {
+            string normalized = Path.GetFullPath(fullPath);
+            var leafFileInfo = new FileInfo(normalized);
+            if (leafFileInfo.LinkTarget is not null ||
+                ((int)leafFileInfo.Attributes != -1 && (leafFileInfo.Attributes & FileAttributes.ReparsePoint) != 0))
+            {
+                return true;
+            }
+
+            DirectoryInfo? dir = Directory.Exists(normalized)
+                ? new DirectoryInfo(normalized)
+                : new DirectoryInfo(Path.GetDirectoryName(normalized) ?? string.Empty);
+
+            while (dir is not null && dir.Parent is not null)
+            {
+                if (dir.Exists && (dir.LinkTarget is not null || (dir.Attributes & FileAttributes.ReparsePoint) != 0))
+                    return true;
+                dir = dir.Parent;
+            }
+        }
+        catch
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Recursively deletes files inside cache/trash directories while refusing to traverse into
+    /// symlinks or NTFS reparse points (deletes only the link itself without touching targets).
+    /// </summary>
+    public static long CleanDirectorySafeNoSymlinkFollow(string rootDir)
+    {
+        if (string.IsNullOrWhiteSpace(rootDir) || !Directory.Exists(rootDir))
+        {
+            return 0;
+        }
+
+        try
+        {
+            var rootInfo = new DirectoryInfo(rootDir);
+            if ((rootInfo.Attributes & FileAttributes.ReparsePoint) != 0 || rootInfo.LinkTarget is not null)
+            {
+                return 0;
+            }
+        }
+        catch
+        {
+            return 0;
+        }
+
+        long cleaned = 0;
+        var stack = new Stack<string>();
+        stack.Push(rootDir);
+        var emptyDirsToDelete = new List<string>();
+
+        while (stack.Count > 0)
+        {
+            string current = stack.Pop();
+            IEnumerable<string> entries;
+            try
+            {
+                entries = Directory.EnumerateFileSystemEntries(current);
+            }
+            catch
+            {
+                continue;
+            }
+
+            foreach (string entry in entries)
+            {
+                try
+                {
+                    FileAttributes attrs = File.GetAttributes(entry);
+                    bool isDir = (attrs & FileAttributes.Directory) != 0;
+                    bool isReparse = (attrs & FileAttributes.ReparsePoint) != 0;
+                    if (!isReparse)
+                    {
+                        FileSystemInfo fsi = isDir ? new DirectoryInfo(entry) : new FileInfo(entry);
+                        isReparse = fsi.LinkTarget is not null;
+                    }
+
+                    if (isReparse)
+                    {
+                        if (isDir)
+                        {
+                            Directory.Delete(entry, recursive: false);
+                        }
+                        else
+                        {
+                            File.Delete(entry);
+                        }
+                        cleaned++;
+                    }
+                    else if (isDir)
+                    {
+                        stack.Push(entry);
+                        emptyDirsToDelete.Add(entry);
+                    }
+                    else
+                    {
+                        File.Delete(entry);
+                        cleaned++;
+                    }
+                }
+                catch
+                {
+                    // Skip locked or inaccessible entries safely.
+                }
+            }
+        }
+
+        for (int i = emptyDirsToDelete.Count - 1; i >= 0; i--)
+        {
+            try
+            {
+                string dir = emptyDirsToDelete[i];
+                if (Directory.Exists(dir) && !Directory.EnumerateFileSystemEntries(dir).Any())
+                {
+                    Directory.Delete(dir, recursive: false);
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        return cleaned;
     }
 }

@@ -110,6 +110,43 @@ public sealed class MainViewModelTests
         Assert.Contains("protected", selfResult);
     }
 
+    [Fact]
+    public async Task Cycle343_AtomicSettingsHexSanitizationAndInvalidPingHostGuard_WorkEndToEnd()
+    {
+        var stub = new StubLinuxSystemService();
+        var vm = new MainViewModel(stub, startTimer: false);
+        vm.SwitchAccentCommand.Execute("#FF2A85");
+        Assert.Equal("#FF2A85", vm.AccentHex);
+        vm.SwitchAccentCommand.Execute("not-a-hex;rm -rf");
+        Assert.Equal("#FF2A85", vm.AccentHex);
+
+        string tempDir = Path.Combine(Path.GetTempPath(), $"pcman_linux_c343_{Guid.NewGuid():N}");
+        string settingsFile = Path.Combine(tempDir, "settings.json");
+        try
+        {
+            Directory.CreateDirectory(tempDir);
+            File.WriteAllText(settingsFile, """{"CpuCapPercent": 120, "AutoCoolTempC": 99, "ThemeAccentHex": "bad-hex"}""");
+            var svc = new LinuxSystemService(settingsFile);
+            LinuxSettings loaded = svc.LoadSettings();
+            Assert.Equal(100, loaded.CpuCapPercent);
+            Assert.Equal(95, loaded.AutoCoolTempC);
+            Assert.Equal("#00E5FF", loaded.ThemeAccentHex);
+
+            svc.SaveSettings(loaded with { ThemeAccentHex = "#00ff9d" });
+            LinuxSettings reloaded = svc.LoadSettings();
+            Assert.Equal("#00FF9D", reloaded.ThemeAccentHex);
+            Assert.Empty(Directory.GetFiles(tempDir, "*.tmp"));
+
+            Assert.Equal("Invalid ping host.", await svc.PingHostAsync("   "));
+            Assert.Equal("Invalid ping host.", await svc.PingHostAsync("-c 1 127.0.0.1"));
+            Assert.Equal("Invalid ping host.", await svc.PingHostAsync("127.0.0.1\nid"));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
     private sealed class StubLinuxSystemService : ILinuxSystemService
     {
         public string? LastPowerMode { get; private set; }
