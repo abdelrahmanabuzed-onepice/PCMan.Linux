@@ -1,4 +1,4 @@
-# PCMan Cryo Pro — Linux Edition (.NET 8 + Avalonia UI, v1.24.2)
+# PCMan Cryo Pro — Linux Edition (.NET 8 + Avalonia UI, v2.29.0)
 
 [![.NET 8](https://img.shields.io/badge/.NET-8.0-512bd4)](https://dotnet.microsoft.com/)
 [![Avalonia UI 11](https://img.shields.io/badge/UI-Avalonia_11-8b44ac)](https://avaloniaui.net/)
@@ -7,8 +7,9 @@
 
 Cross-distribution Linux hardware telemetry, thermal/power governor control, RAM/cache cleaner, Steam game launcher, and `journalctl` / `dmesg` log diagnostics built with **.NET 8** and **Avalonia UI 11**.
 
-- **Companion Windows WPF Edition:** **[PCMan (`v1.25.0`)](https://github.com/abdelrahmanabuzed-onepice/PCMan)**
-- **Linux Edition Version:** `v1.24.2` (`PCMan.Linux.csproj`)
+- **Companion Windows WPF Edition:** **[PCMan (`v2.30.0`)](https://github.com/abdelrahmanabuzed-onepice/PCMan)**
+- **Linux Edition Version:** `2.29.0` (`PCMan.Linux.csproj`)
+- **Pre-built binary:** `PCMan_v1.24.2_Standalone_linux-x64` ships inside the [PCMan release](https://github.com/abdelrahmanabuzed-onepice/PCMan/releases/latest); this repo has no separate release yet.
 - **System Design & Guardrails:** See [ARCHITECTURE.md](ARCHITECTURE.md) (and Windows [PCMan Architecture](https://github.com/abdelrahmanabuzed-onepice/PCMan/blob/main/ARCHITECTURE.md))
 
 ## Key Features
