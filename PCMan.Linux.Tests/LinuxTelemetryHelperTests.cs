@@ -966,4 +966,40 @@ public sealed class LinuxTelemetryHelperTests
             Assert.Contains("HIGH", status);
         }
     }
+
+    [Fact]
+    public void P1_P2_OstreeHomeLink_SteamLibraryVdf_UfwConf_AndProtectedDesktopProcesses_WorkCleanly()
+    {
+        // P1-4: ostree /home -> /var/home allowed on Linux only; non-home or Windows symlinks blocked
+        Assert.True(LinuxTelemetryHelper.IsAllowedOstreeHomeLink("/home", "var/home", isLinux: true));
+        Assert.True(LinuxTelemetryHelper.IsAllowedOstreeHomeLink("/home", "/var/home", isLinux: true));
+        Assert.False(LinuxTelemetryHelper.IsAllowedOstreeHomeLink("/home/user", "/tmp/evil", isLinux: true));
+        Assert.False(LinuxTelemetryHelper.IsAllowedOstreeHomeLink("/home", "/var/home", isLinux: false));
+
+        // P1-4: libraryfolders.vdf secondary SSD / microSD discovery
+        const string sampleVdf = """
+            "libraryfolders"
+            {
+                "0" { "path" "/home/deck/.local/share/Steam" }
+                "1" { "path" "/run/media/mmcblk0p1/SteamLibrary" }
+            }
+            """;
+        var libs = LinuxTelemetryHelper.ParseSteamLibraryPaths(sampleVdf);
+        Assert.Equal(2, libs.Count);
+        Assert.Contains("/run/media/mmcblk0p1/SteamLibrary", libs);
+
+        // P1-1: ufw.conf non-root check
+        Assert.True(LinuxTelemetryHelper.ParseUfwEnabledFromConf("# comment\nENABLED=yes\n"));
+        Assert.False(LinuxTelemetryHelper.ParseUfwEnabledFromConf("ENABLED=no\n"));
+
+        // P2-2 & P2-3 & P2-4: irq/softirq/steal jiffies, pseudo-mount filtering, desktop process protection
+        long pIdle = 0, pTotal = 0;
+        double load = LinuxTelemetryHelper.ParseProcStatCpuLoad("cpu  1000 0 200 8000 0 300 200 300", ref pIdle, ref pTotal);
+        Assert.Equal(20.0, load); // 2000 active / 10000 total
+        Assert.True(LinuxTelemetryHelper.ShouldSkipMountPoint("/proc/sys"));
+        Assert.True(LinuxTelemetryHelper.ShouldSkipMountPoint("/run/user/1000"));
+        Assert.True(LinuxTelemetryHelper.IsProtectedProcess(4500, 9999, "gnome-shell"));
+        Assert.True(LinuxTelemetryHelper.IsProtectedProcess(4501, 9999, "kwin_wayland"));
+        Assert.False(LinuxTelemetryHelper.IsProtectedProcess(4502, 9999, "stress-ng"));
+    }
 }

@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using Avalonia.Media;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -9,10 +10,14 @@ using PCMan.Linux.Services;
 
 namespace PCMan.Linux.ViewModels;
 
-public partial class MainViewModel : ObservableObject
+public partial class MainViewModel : ObservableObject, IDisposable
 {
+    private const double ThermalGuardReleaseHysteresisCelsius = 6.0;
     private readonly ILinuxSystemService _service;
     private readonly DispatcherTimer? _timer;
+    private bool _isRefreshing;
+    private bool _autoCoolTriggered;
+    private bool _disposed;
 
     [ObservableProperty] private string _distroBanner = "Detecting Linux distribution...";
     [ObservableProperty] private int _healthScore = 100;
@@ -26,6 +31,7 @@ public partial class MainViewModel : ObservableObject
 
     [ObservableProperty] private string _gpuName = "GPU";
     [ObservableProperty] private double _gpuLoad;
+    [ObservableProperty] private string _gpuTemp = "N/A";
     [ObservableProperty] private string _gpuVram = "-- / -- MB";
 
     [ObservableProperty] private double _ramLoad;
@@ -33,8 +39,11 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private string _batterySummary = "--";
 
     [ObservableProperty] private int _cpuCapPercent = 85;
+    [ObservableProperty] private bool _autoCoolGuardEnabled = true;
+    [ObservableProperty] private double _autoCoolThresholdCelsius = 82.0;
     [ObservableProperty] private string _accentHex = "#00E5FF";
-    [ObservableProperty] private string _dnsSummary = "Click DNS Benchmark";
+    [ObservableProperty] private IBrush _accentBrush = new SolidColorBrush(Color.Parse("#00E5FF"));
+    [ObservableProperty] private string _dnsSummary = "Click DNS Ping (ICMP)";
     [ObservableProperty] private string _securitySummary = "Click Security Audit";
     [ObservableProperty] private string _pingResult = "Click Ping Test";
     [ObservableProperty] private string _scannedLogs = "Click Scan Logs to read journalctl / dmesg errors for any AI.";
@@ -52,12 +61,56 @@ public partial class MainViewModel : ObservableObject
     public MainViewModel(ILinuxSystemService service, bool startTimer = true)
     {
         _service = service;
+
+        LinuxSettings saved = _service.LoadSettings();
+        CpuCapPercent = LinuxTelemetryHelper.ClampCpuCapPercent(saved.CpuCapPercent);
+        AutoCoolGuardEnabled = saved.AutoCoolGuard;
+        AutoCoolThresholdCelsius = Math.Clamp(saved.AutoCoolTempC, 65.0, 95.0);
+        AccentHex = LinuxTelemetryHelper.SanitizeAccentHex(saved.ThemeAccentHex);
+        AccentBrush = new SolidColorBrush(Color.Parse(AccentHex));
+
         if (startTimer)
         {
             _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
-            _timer.Tick += async (_, _) => await RefreshTelemetryAsync();
+            _timer.Tick += OnPollTimerTick;
             _timer.Start();
             _ = RefreshAllAsync();
+        }
+    }
+
+    partial void OnAccentHexChanged(string value)
+    {
+        string safeHex = LinuxTelemetryHelper.SanitizeAccentHex(value);
+        if (Color.TryParse(safeHex, out Color color))
+        {
+            AccentBrush = new SolidColorBrush(color);
+        }
+    }
+
+    private async void OnPollTimerTick(object? sender, EventArgs e)
+    {
+        try
+        {
+            await RefreshTelemetryAsync();
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = LinuxTelemetryHelper.SanitizeLinuxLogs($"Telemetry refresh failed: {ex.Message}", maxLines: 1);
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        if (_timer is not null)
+        {
+            _timer.Stop();
+            _timer.Tick -= OnPollTimerTick;
         }
     }
 
@@ -80,23 +133,60 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     private async Task RefreshTelemetryAsync()
     {
-        LinuxSnapshot s = await _service.GetSnapshotAsync();
-        DistroBanner = $"{s.DistroName} • {(s.IsRoot ? "Root" : "User (pkexec ready)")} • Battery: {s.BatterySummary}";
-        HealthScore = s.HealthScore;
+        if (_isRefreshing || _disposed)
+        {
+            return;
+        }
 
-        CpuName = s.CpuName;
-        CpuLoad = s.CpuLoadPercent;
-        CpuTemp = LinuxTelemetryHelper.FormatTemperature(s.CpuTempCelsius);
-        CpuClock = LinuxTelemetryHelper.FormatClockMhz(s.CpuClockMhz);
-        CpuFan = LinuxTelemetryHelper.FormatFanRpm(s.CpuFanRpm);
+        _isRefreshing = true;
+        try
+        {
+            LinuxSnapshot s = await _service.GetSnapshotAsync();
+            DistroBanner = $"{s.DistroName} • {(s.IsRoot ? "Root" : "User (pkexec ready)")} • Battery: {s.BatterySummary}";
+            HealthScore = s.HealthScore;
 
-        GpuName = s.GpuName;
-        GpuLoad = s.GpuLoadPercent;
-        GpuVram = LinuxTelemetryHelper.FormatVram(s.GpuVramUsedMb, s.GpuVramTotalMb);
+            CpuName = s.CpuName;
+            CpuLoad = s.CpuLoadPercent;
+            CpuTemp = LinuxTelemetryHelper.FormatTemperature(s.CpuTempCelsius);
+            CpuClock = LinuxTelemetryHelper.FormatClockMhz(s.CpuClockMhz);
+            CpuFan = LinuxTelemetryHelper.FormatFanRpm(s.CpuFanRpm);
 
-        RamLoad = s.RamLoadPercent;
-        RamUsage = LinuxTelemetryHelper.FormatRamUsage(s.RamUsedGb, s.RamTotalGb);
-        BatterySummary = s.BatterySummary;
+            GpuName = s.GpuName;
+            GpuLoad = s.GpuLoadPercent;
+            GpuTemp = LinuxTelemetryHelper.FormatTemperature(s.GpuTempCelsius);
+            GpuVram = LinuxTelemetryHelper.FormatVram(s.GpuVramUsedMb, s.GpuVramTotalMb);
+
+            RamLoad = s.RamLoadPercent;
+            RamUsage = LinuxTelemetryHelper.FormatRamUsage(s.RamUsedGb, s.RamTotalGb);
+            BatterySummary = s.BatterySummary;
+
+            double hottestC = Math.Max(s.CpuTempCelsius, s.GpuTempCelsius);
+            if (AutoCoolGuardEnabled)
+            {
+                if (!_autoCoolTriggered && hottestC >= AutoCoolThresholdCelsius)
+                {
+                    _autoCoolTriggered = true;
+                    string capMsg = await _service.SetCpuFrequencyCapPercentAsync(85);
+                    StatusMessage = $"Thermal Guard ({hottestC:0.0}°C) -> {capMsg}";
+                }
+                else if (_autoCoolTriggered && hottestC > 0 && hottestC <= AutoCoolThresholdCelsius - ThermalGuardReleaseHysteresisCelsius)
+                {
+                    _autoCoolTriggered = false;
+                    string relMsg = await _service.SetCpuFrequencyCapPercentAsync(CpuCapPercent);
+                    StatusMessage = $"Thermal Guard released ({hottestC:0.0}°C) -> {relMsg}";
+                }
+            }
+            else if (_autoCoolTriggered)
+            {
+                _autoCoolTriggered = false;
+                string relMsg = await _service.SetCpuFrequencyCapPercentAsync(CpuCapPercent);
+                StatusMessage = $"Thermal Guard disabled -> {relMsg}";
+            }
+        }
+        finally
+        {
+            _isRefreshing = false;
+        }
     }
 
     [RelayCommand]
@@ -104,8 +194,7 @@ public partial class MainViewModel : ObservableObject
     {
         string p = await _service.ApplyPowerModeAsync("power-saver");
         string c = await _service.SetCpuFrequencyCapPercentAsync(85);
-        string m = await _service.CleanRamAndCachesAsync();
-        StatusMessage = $"{p} | {c} | {m}";
+        StatusMessage = $"{p} | {c}";
     }
 
     [RelayCommand]
@@ -119,7 +208,11 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     private async Task ApplyCpuCapAsync()
     {
-        StatusMessage = await _service.SetCpuFrequencyCapPercentAsync(CpuCapPercent);
+        int clamped = LinuxTelemetryHelper.ClampCpuCapPercent(CpuCapPercent);
+        CpuCapPercent = clamped;
+        StatusMessage = await _service.SetCpuFrequencyCapPercentAsync(clamped);
+        var current = _service.LoadSettings();
+        _service.SaveSettings(current with { CpuCapPercent = clamped, AutoCoolGuard = AutoCoolGuardEnabled, AutoCoolTempC = AutoCoolThresholdCelsius, ThemeAccentHex = AccentHex });
     }
 
     [RelayCommand]
@@ -141,8 +234,8 @@ public partial class MainViewModel : ObservableObject
     private void LaunchGame(LinuxGameItem? game)
     {
         if (game is null) return;
-        _service.LaunchGame(game);
-        StatusMessage = $"Launched {game.Title}.";
+        _service.TryLaunchGame(game, out string msg);
+        StatusMessage = msg;
     }
 
     [RelayCommand]

@@ -12,6 +12,12 @@ public interface ILinuxSystemService
     string KillProcess(int pid);
     IReadOnlyList<LinuxGameItem> ScanGames();
     void LaunchGame(LinuxGameItem game);
+    bool TryLaunchGame(LinuxGameItem game, out string message)
+    {
+        LaunchGame(game);
+        message = $"Launched {game.Title}.";
+        return true;
+    }
     IReadOnlyList<LinuxDriveItem> GetDrives();
     Task<string> PingHostAsync(string host);
     string ScanLinuxErrorLogs();

@@ -30,6 +30,7 @@ public sealed class MainViewModelTests
         await vm.SilentCoolCommand.ExecuteAsync(null);
         Assert.Equal("power-saver", stub.LastPowerMode);
         Assert.Equal(85, stub.LastCpuCap);
+        Assert.Equal(0, stub.CleanRamCalls);
 
         await vm.GamingModeCommand.ExecuteAsync(null);
         Assert.Equal("performance", stub.LastPowerMode);
@@ -137,9 +138,9 @@ public sealed class MainViewModelTests
             Assert.Equal("#00FF9D", reloaded.ThemeAccentHex);
             Assert.Empty(Directory.GetFiles(tempDir, "*.tmp"));
 
-            Assert.Equal("Invalid ping host.", await svc.PingHostAsync("   "));
-            Assert.Equal("Invalid ping host.", await svc.PingHostAsync("-c 1 127.0.0.1"));
-            Assert.Equal("Invalid ping host.", await svc.PingHostAsync("127.0.0.1\nid"));
+        Assert.Equal("Invalid ping host.", await svc.PingHostAsync("   "));
+        Assert.Equal("Invalid ping host.", await svc.PingHostAsync("-c 1 127.0.0.1"));
+        Assert.Equal("Invalid ping host.", await svc.PingHostAsync("127.0.0.1\nid"));
         }
         finally
         {
@@ -147,19 +148,105 @@ public sealed class MainViewModelTests
         }
     }
 
+    [Fact]
+    public async Task P0_01_And_P1_TrashIsNeverDeleted_StartupSettingsLoad_AutoCoolReleases_AndLaunchReportsFailure()
+    {
+        // 1. P0-1: SilentCool must never call CleanRamAndCachesAsync, and CleanRamAndCachesCoreAsync must never touch Trash
+        string sandboxHome = Path.Combine(Path.GetTempPath(), $"pcman_linux_p0_01_{Guid.NewGuid():N}");
+        string thumbDir = Path.Combine(sandboxHome, ".cache", "thumbnails");
+        string trashFilesDir = Path.Combine(sandboxHome, ".local", "share", "Trash", "files");
+        string trashInfoDir = Path.Combine(sandboxHome, ".local", "share", "Trash", "info");
+        try
+        {
+            Directory.CreateDirectory(thumbDir);
+            Directory.CreateDirectory(trashFilesDir);
+            Directory.CreateDirectory(trashInfoDir);
+
+            string thumbFile = Path.Combine(thumbDir, "thumb_001.png");
+            string trashDoc = Path.Combine(trashFilesDir, "recoverable_report.pdf");
+            string trashMeta = Path.Combine(trashInfoDir, "recoverable_report.pdf.trashinfo");
+            File.WriteAllText(thumbFile, "thumb");
+            File.WriteAllText(trashDoc, "USER_TRASH_DATA");
+            File.WriteAllText(trashMeta, "[Trash Info]\nPath=/home/user/recoverable_report.pdf\n");
+
+            var svc = new LinuxSystemService();
+            string cleanMsg = await svc.CleanRamAndCachesCoreAsync([thumbDir], attemptDropCaches: false);
+            Assert.Contains("Cleaned 1 user cache files", cleanMsg);
+            Assert.DoesNotContain("trash", cleanMsg, StringComparison.OrdinalIgnoreCase);
+            Assert.False(File.Exists(thumbFile));
+            Assert.True(File.Exists(trashDoc));
+            Assert.True(File.Exists(trashMeta));
+            Assert.Equal("USER_TRASH_DATA", File.ReadAllText(trashDoc));
+        }
+        finally
+        {
+            if (Directory.Exists(sandboxHome)) Directory.Delete(sandboxHome, recursive: true);
+        }
+
+        // 2. P1: MainViewModel loads persisted settings on startup
+        var persistedStub = new StubLinuxSystemService
+        {
+            SavedSettings = new LinuxSettings(
+                CpuCapPercent: 72,
+                AutoCoolGuard: true,
+                AutoCoolTempC: 80.0,
+                ThemeAccentHex: "#D4AF37"),
+            SnapshotSequence =
+            [
+                new LinuxSnapshot("Fedora", "6.9.0", false, "CPU", 20, 70.0, 3200, 1400, "GPU", 10, 50.0, 512, 4096, 8, 16, 50, "AC", 95),
+                new LinuxSnapshot("Fedora", "6.9.0", false, "CPU", 80, 82.0, 3800, 2400, "GPU", 10, 55.0, 512, 4096, 8, 16, 50, "AC", 89),
+                new LinuxSnapshot("Fedora", "6.9.0", false, "CPU", 15, 73.0, 2800, 1200, "GPU", 10, 48.0, 512, 4096, 8, 16, 50, "AC", 100)
+            ]
+        };
+        using var vm = new MainViewModel(persistedStub, startTimer: false);
+        Assert.Equal(72, vm.CpuCapPercent);
+        Assert.True(vm.AutoCoolGuardEnabled);
+        Assert.Equal(80.0, vm.AutoCoolThresholdCelsius);
+        Assert.Equal("#D4AF37", vm.AccentHex);
+
+        // 3. AutoCoolGuard triggers 85% at 82 C (>= 80) and restores saved 72% at 73 C (<= 80 - 6)
+        await vm.RefreshTelemetryCommand.ExecuteAsync(null);
+        Assert.Null(persistedStub.LastCpuCap);
+        Assert.Equal("50.0 °C", vm.GpuTemp);
+
+        await vm.RefreshTelemetryCommand.ExecuteAsync(null);
+        Assert.Equal(85, persistedStub.LastCpuCap);
+
+        await vm.RefreshTelemetryCommand.ExecuteAsync(null);
+        Assert.Equal(72, persistedStub.LastCpuCap);
+
+        // 4. P2-3: LaunchGame honestly reports failure instead of "Launched ..."
+        persistedStub.LaunchShouldSucceed = false;
+        vm.LaunchGameCommand.Execute(new LinuxGameItem("Broken Game", "Steam", "/games/broken", "invalid://bad"));
+        Assert.Contains("Failed", vm.StatusMessage);
+    }
+
     private sealed class StubLinuxSystemService : ILinuxSystemService
     {
         public string? LastPowerMode { get; private set; }
         public int? LastCpuCap { get; private set; }
         public int? LastKilledPid { get; private set; }
-        public LinuxSettings? SavedSettings { get; private set; }
+        public int CleanRamCalls { get; private set; }
+        public bool LaunchShouldSucceed { get; set; } = true;
+        public LinuxSettings? SavedSettings { get; set; }
+        public LinuxSnapshot[]? SnapshotSequence { get; set; }
+        private int _snapshotIndex;
 
         public Task<LinuxSnapshot> GetSnapshotAsync()
-            => Task.FromResult(new LinuxSnapshot(
+        {
+            if (SnapshotSequence is { Length: > 0 })
+            {
+                int idx = Math.Min(_snapshotIndex, SnapshotSequence.Length - 1);
+                _snapshotIndex++;
+                return Task.FromResult(SnapshotSequence[idx]);
+            }
+
+            return Task.FromResult(new LinuxSnapshot(
                 "Ubuntu 24.04.1 LTS", "6.8.0", false,
                 "Ryzen 7", 35.0, 82.5, 4100, 1900,
                 "RTX 4060", 25.0, 62.0, 2048, 8192,
                 10.0, 16.0, 62.5, "85% (Discharging)", 85));
+        }
 
         public Task<string> ApplyPowerModeAsync(string mode)
         {
@@ -173,7 +260,11 @@ public sealed class MainViewModelTests
             return Task.FromResult($"Capped to {percent}%");
         }
 
-        public Task<string> CleanRamAndCachesAsync() => Task.FromResult("Cleaned 4 files");
+        public Task<string> CleanRamAndCachesAsync()
+        {
+            CleanRamCalls++;
+            return Task.FromResult("Cleaned 4 files");
+        }
 
         public Task<IReadOnlyList<LinuxProcessItem>> GetTopProcessesAsync(int maxCount = 20)
             => Task.FromResult<IReadOnlyList<LinuxProcessItem>>([new LinuxProcessItem(9001, "firefox", 420.5)]);
@@ -188,6 +279,17 @@ public sealed class MainViewModelTests
             => [new LinuxGameItem("Counter-Strike 2", "Steam", "/games/cs2", "steam://rungameid/730")];
 
         public void LaunchGame(LinuxGameItem game) { }
+
+        public bool TryLaunchGame(LinuxGameItem game, out string message)
+        {
+            if (LaunchShouldSucceed)
+            {
+                message = $"Launched {game.Title}.";
+                return true;
+            }
+            message = $"Failed to launch {game.Title}.";
+            return false;
+        }
 
         public IReadOnlyList<LinuxDriveItem> GetDrives()
             => [new LinuxDriveItem("/", 120.0, 500.0, 24.0)];

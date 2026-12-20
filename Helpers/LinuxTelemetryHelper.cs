@@ -14,6 +14,9 @@ namespace PCMan.Linux.Helpers;
 /// </summary>
 public static partial class LinuxTelemetryHelper
 {
+    [GeneratedRegex("\"path\"\\s+\"([^\"]+)\"", RegexOptions.IgnoreCase)]
+    private static partial Regex SteamPathRegex();
+
     [GeneratedRegex("\"appid\"\\s+\"(\\d+)\"", RegexOptions.IgnoreCase)]
     private static partial Regex SteamAppIdRegex();
 
@@ -154,13 +157,30 @@ public static partial class LinuxTelemetryHelper
         _ => "balance_performance"
     };
 
+    public static readonly IReadOnlySet<string> ProtectedLinuxProcessNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+    {
+        "systemd", "init", "kthreadd", "dbus-daemon", "dbus-broker",
+        "gnome-shell", "kwin_wayland", "kwin_x11", "plasmashell",
+        "Xorg", "Xwayland", "wayland", "sway", "hyprland",
+        "pipewire", "wireplumber", "pulseaudio", "polkitd",
+        "gdm", "gdm3", "sddm", "lightdm", "login", "sshd", "PCMan"
+    };
+
     public static bool IsProtectedPid(int pid, int currentProcessId)
         => pid <= 2 || pid == currentProcessId;
+
+    public static bool IsProtectedProcess(int pid, int currentProcessId, string? processName = null)
+        => IsProtectedPid(pid, currentProcessId) ||
+           (!string.IsNullOrWhiteSpace(processName) && ProtectedLinuxProcessNames.Contains(processName.Trim()));
 
     public static bool ShouldSkipMountPoint(string? mountPoint)
         => string.IsNullOrWhiteSpace(mountPoint) ||
            mountPoint.StartsWith("/snap", StringComparison.Ordinal) ||
-           mountPoint.StartsWith("/boot", StringComparison.Ordinal);
+           mountPoint.StartsWith("/boot", StringComparison.Ordinal) ||
+           mountPoint.StartsWith("/proc", StringComparison.Ordinal) ||
+           mountPoint.StartsWith("/sys", StringComparison.Ordinal) ||
+           mountPoint.StartsWith("/dev", StringComparison.Ordinal) ||
+           mountPoint.StartsWith("/run", StringComparison.Ordinal);
 
     public static LinuxDriveItem ComputeDriveItem(string mountPoint, long totalBytes, long availableFreeBytes)
     {
@@ -240,7 +260,10 @@ public static partial class LinuxTelemetryHelper
         }
 
         long iowait = parts.Length > 5 && long.TryParse(parts[5], NumberStyles.Integer, CultureInfo.InvariantCulture, out long io) ? io : 0;
-        long total = user + nice + sys + idle + iowait;
+        long irq = parts.Length > 6 && long.TryParse(parts[6], NumberStyles.Integer, CultureInfo.InvariantCulture, out long ir) ? ir : 0;
+        long softirq = parts.Length > 7 && long.TryParse(parts[7], NumberStyles.Integer, CultureInfo.InvariantCulture, out long sir) ? sir : 0;
+        long steal = parts.Length > 8 && long.TryParse(parts[8], NumberStyles.Integer, CultureInfo.InvariantCulture, out long st) ? st : 0;
+        long total = user + nice + sys + idle + iowait + irq + softirq + steal;
         long diffTotal = total - prevTotal;
         long diffIdle = idle - prevIdle;
         prevTotal = total;
@@ -337,6 +360,51 @@ public static partial class LinuxTelemetryHelper
         }
 
         return new LinuxGameItem(name, "Steam", Path.Combine(steamAppsDir, "common", install), $"steam://rungameid/{appId}");
+    }
+
+    public static IReadOnlyList<string> ParseSteamLibraryPaths(string? vdfContent)
+    {
+        if (string.IsNullOrWhiteSpace(vdfContent))
+        {
+            return Array.Empty<string>();
+        }
+
+        var list = new List<string>();
+        foreach (Match match in SteamPathRegex().Matches(vdfContent))
+        {
+            string folder = match.Groups[1].Value.Replace(@"\\", @"\").Trim();
+            if (!string.IsNullOrWhiteSpace(folder))
+            {
+                list.Add(folder);
+            }
+        }
+
+        return list;
+    }
+
+    public static bool ParseUfwEnabledFromConf(string? ufwConfText)
+    {
+        if (string.IsNullOrWhiteSpace(ufwConfText))
+        {
+            return false;
+        }
+
+        foreach (string rawLine in ufwConfText.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
+        {
+            string line = rawLine.Trim();
+            if (line.Length == 0 || line.StartsWith('#'))
+            {
+                continue;
+            }
+
+            if (line.StartsWith("ENABLED=", StringComparison.OrdinalIgnoreCase))
+            {
+                string val = line["ENABLED=".Length..].Trim().Trim('"', '\'');
+                return val.Equals("yes", StringComparison.OrdinalIgnoreCase) || val == "1";
+            }
+        }
+
+        return false;
     }
 
     public static double ParseProcCpuInfoAverageClockMhz(IEnumerable<string>? lines)
@@ -1083,9 +1151,28 @@ public static partial class LinuxTelemetryHelper
         return SanitizeLinuxLogs(sb.ToString(), maxLines: 0);
     }
 
+    internal static bool IsAllowedOstreeHomeLink(string fullPath, string? linkTarget, bool isLinux)
+    {
+        if (!isLinux || string.IsNullOrWhiteSpace(linkTarget))
+        {
+            return false;
+        }
+
+        string cleanPath = fullPath.TrimEnd('/');
+        if (!string.Equals(cleanPath, "/home", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        string cleanTarget = linkTarget.Trim().TrimEnd('/');
+        return string.Equals(cleanTarget, "var/home", StringComparison.Ordinal) ||
+               string.Equals(cleanTarget, "/var/home", StringComparison.Ordinal);
+    }
+
     /// <summary>
     /// Returns true if the path is invalid/blank, contains control characters, or if the target file or
     /// any existing ancestor directory is a symbolic link or NTFS reparse point (fail-closed).
+    /// Allows the standard Linux ostree <c>/home -&gt; /var/home</c> system link on immutable distros.
     /// </summary>
     public static bool HasSymlinkOrReparseInPath(string? fullPath)
     {
@@ -1106,10 +1193,14 @@ public static partial class LinuxTelemetryHelper
                 ? new DirectoryInfo(normalized)
                 : new DirectoryInfo(Path.GetDirectoryName(normalized) ?? string.Empty);
 
+            bool isLinux = OperatingSystem.IsLinux();
             while (dir is not null && dir.Parent is not null)
             {
                 if (dir.Exists && (dir.LinkTarget is not null || (dir.Attributes & FileAttributes.ReparsePoint) != 0))
-                    return true;
+                {
+                    if (!IsAllowedOstreeHomeLink(dir.FullName, dir.LinkTarget, isLinux))
+                        return true;
+                }
                 dir = dir.Parent;
             }
         }

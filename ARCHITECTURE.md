@@ -1,6 +1,6 @@
-# PCMan.Linux Architecture (Avalonia UI — v1.24.2)
+# PCMan.Linux Architecture (Avalonia UI — v2.31.0)
 
-> Companion Windows WPF edition: **[PCMan](https://github.com/abdelrahmanabuzed-onepice/PCMan)** (`v1.25.0`)
+> Companion Windows WPF-UI edition: **[PCMan](https://github.com/abdelrahmanabuzed-onepice/PCMan)** (`v2.31.0`)
 
 ## 1. Solution & MVVM Structure
 
@@ -28,10 +28,10 @@ PCMan.Linux/
 1. **Distribution & Privileges**:
    - Reads `PRETTY_NAME` from `/etc/os-release` (`LinuxTelemetryHelper.ParseOsReleasePrettyName`).
    - Checks root status via `id -u`.
-2. **CPU Load, Model & Clock**:
-   - Reads model string from `/proc/cpuinfo` (`ParseCpuModelName`).
-   - Computes real-time CPU load from `/proc/stat` idle/total deltas (`ParseProcStatCpuLoad`).
-   - Reads live frequency from `/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq` (kHz -> MHz), falling back to `/proc/cpuinfo` `cpu MHz` average.
+- **CPU Load, Model & Clock**:
+  - Reads model string from `/proc/cpuinfo` (`ParseCpuModelName`).
+  - Computes aggregate CPU load from `/proc/stat` deltas including `user`, `nice`, `sys`, `idle`, `iowait`, `irq`, `softirq`, and `steal` under `_cpuStatLock` (`ParseProcStatCpuLoad`).
+  - Reads live frequency from `/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq` (kHz -> MHz), falling back to `/proc/cpuinfo` `cpu MHz` average.
 3. **Thermals & Fans (`hwmon` -> `thermal_zone` fallback)**:
    - Scans `/sys/class/hwmon/hwmon*/temp*_input` (millidegrees C -> °C, `10–120 °C` range), prioritizing `k10temp`, `coretemp`, and `zenpower` CPU drivers, and scans `fan*_input` for RPM.
    - Falls back to `/sys/class/thermal/thermal_zone*/temp` if no `hwmon` sensor reports a temperature.
@@ -44,7 +44,7 @@ PCMan.Linux/
    - Reads `/sys/class/power_supply/BAT*/capacity` and `status`.
    - Enumerates fixed drives while skipping `/snap` and `/boot` mounts (`ShouldSkipMountPoint`).
 
-On Windows (`PCMan` `v1.25.0`), telemetry instead uses `LibreHardwareMonitorLib` with WMI/PerformanceCounter ACPI fallbacks (see `PCMan/ARCHITECTURE.md`).
+On Windows (`PCMan` `v2.31.0`), telemetry instead uses `LibreHardwareMonitorLib` with WMI/PerformanceCounter ACPI fallbacks (see `PCMan/ARCHITECTURE.md`).
 
 ---
 
@@ -53,5 +53,6 @@ On Windows (`PCMan` `v1.25.0`), telemetry instead uses `LibreHardwareMonitorLib`
 - **Power Mode Fallback Chain**: `ApplyPowerModeAsync` tries `powerprofilesctl` first, falls back to `tuned-adm`, and finally writes `/sys/devices/system/cpu/cpu*/cpufreq/energy_performance_preference` via `pkexec`.
 - **Least-Privilege Elevation (`pkexec`)**: The app runs as a standard unprivileged user (`app.manifest` has no Windows UAC requirement) and invokes `pkexec` (or `/bin/sh` if already root) only for privileged sysfs writes or `/proc/sys/vm/drop_caches`.
 - **CPU Frequency Cap Clamping**: `ClampCpuCapPercent` bounds `scaling_max_freq` scaling to `50%–100%`.
-- **Protected PID Guard (`IsProtectedPid`)**: Enforced in both `GetTopProcessesAsync` and `KillProcess`, refusing termination of kernel/init PIDs (`pid <= 2`) and the `PCMan` process itself (`Environment.ProcessId`).
+- **Protected PID & Desktop Session Guard (`IsProtectedPid` / `IsProtectedProcess`)**: Enforced in both `GetTopProcessesAsync` and `KillProcess`, refusing termination of kernel/init PIDs (`pid <= 2`), the `PCMan` process itself (`Environment.ProcessId`), and critical desktop/session services (`systemd`, `gnome-shell`, `kwin_wayland`, `kwin_x11`, `plasmashell`, `Xorg`, `Xwayland`, `pipewire`, `dbus-daemon`, `polkitd`, display managers).
+- **Ostree-Aware Symlink Safety (`HasSymlinkOrReparseInPath`)**: Fails closed on symlink/reparse ancestors and blocks arbitrary symlinks during thumbnail cache cleaning while allowing Linux `ostree` `/home -> /var/home` system links on immutable distributions (Fedora Atomic / SteamOS). Never deletes `~/.local/share/Trash`.
 - **Log Sanitization (`SanitizeLinuxLogs`)**: Caps `journalctl` / `dmesg` error output to the latest 25 lines and redacts `/home/<USER>`, URL userinfo (`scheme://[REDACTED]@`), `--api-key` flags, `Bearer` tokens, key-value secrets, and non-loopback IPv4 addresses (`[REDACTED-IP]`, preserving version-prefixed quadruples like `Kernel 6.8.0.45`) before displaying or sharing with an AI assistant.

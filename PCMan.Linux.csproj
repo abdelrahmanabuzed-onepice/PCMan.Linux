@@ -10,9 +10,17 @@
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
     <RootNamespace>PCMan.Linux</RootNamespace>
     <AssemblyName>PCMan</AssemblyName>
-    <Version>2.29.0</Version>
+    <Version>2.31.0</Version>
+    <AssemblyVersion>2.31.0.0</AssemblyVersion>
+    <FileVersion>2.31.0.0</FileVersion>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
     <DefaultItemExcludes>$(DefaultItemExcludes);PCMan.Linux.Tests\**;TestResults\**</DefaultItemExcludes>
   </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="PCMan.Linux.Tests" />
+  </ItemGroup>
 
   <ItemGroup>
     <AvaloniaResource Include="Assets\**" />
